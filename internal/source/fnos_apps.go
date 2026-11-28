@@ -5,12 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
-	"time"
 
 	"fnos-store/internal/config"
 	"fnos-store/internal/platform"
@@ -22,13 +19,13 @@ const (
 )
 
 type FNOSAppsSource struct {
-	httpClient *http.Client
-	appsURL    string
-	cachePath  string
-	localPath  string
-	platform   string
-	name       string
-	configMgr  *config.Manager
+	fetcher   catalogFetcher
+	appsURL   string
+	cachePath string
+	localPath string
+	platform  string
+	name      string
+	configMgr *config.Manager
 }
 
 type appsJSONPayload struct {
@@ -56,13 +53,13 @@ type appsJSONEntry struct {
 
 func NewFNOSAppsSource(cachePath, localPath string, cfgMgr *config.Manager) *FNOSAppsSource {
 	return &FNOSAppsSource{
-		httpClient: &http.Client{Timeout: 20 * time.Second},
-		appsURL:    defaultAppsJSONURL,
-		cachePath:  cachePath,
-		localPath:  localPath,
-		platform:   platform.DetectPlatform(),
-		name:       "fnos-apps",
-		configMgr:  cfgMgr,
+		fetcher:   newCatalogFetcher(),
+		appsURL:   defaultAppsJSONURL,
+		cachePath: cachePath,
+		localPath: localPath,
+		platform:  platform.DetectPlatform(),
+		name:      "fnos-apps",
+		configMgr: cfgMgr,
 	}
 }
 
@@ -73,29 +70,19 @@ func (s *FNOSAppsSource) Name() string {
 	return s.name
 }
 
-func (s *FNOSAppsSource) mirrorPrefix() string {
-	if s.configMgr == nil {
-		return config.GitHubMirrorPrefix(config.DefaultMirror, config.Config{})
-	}
-	cfg := s.configMgr.Get()
+func (s *FNOSAppsSource) offlineIconPrefix() string {
+	// The cache and local file contain only the raw catalog, so use the
+	// configured mirror for their icons.
+	cfg := catalogConfig(s.configMgr)
 	return config.GitHubMirrorPrefix(cfg.Mirror, cfg)
 }
-
-type FetchProgress struct {
-	Mirror string
-	URL    string
-	Status string
-	Error  string
-}
-
-type ProgressFunc func(FetchProgress)
 
 func (s *FNOSAppsSource) FetchApps(ctx context.Context) ([]RemoteApp, error) {
 	return s.FetchAppsWithProgress(ctx, nil)
 }
 
 func (s *FNOSAppsSource) FetchAppsWithProgress(ctx context.Context, onProgress ProgressFunc) ([]RemoteApp, error) {
-	apps, raw, err := s.fetchRemoteWithProgress(ctx, onProgress)
+	apps, raw, err := fetchCatalog(ctx, s.fetcher, catalogConfig(s.configMgr), s.appsURL, s.decodeApps, onProgress)
 	if err == nil {
 		_ = s.writeCache(raw)
 		return apps, nil
@@ -110,94 +97,15 @@ func (s *FNOSAppsSource) FetchAppsWithProgress(ctx context.Context, onProgress P
 		return local, nil
 	}
 
-	return nil, fmt.Errorf("fetch apps from remote failed: %w", err)
+	return nil, fmt.Errorf("获取远程应用列表失败：%w", err)
 }
 
-func (s *FNOSAppsSource) fetchRemoteWithProgress(ctx context.Context, onProgress ProgressFunc) ([]RemoteApp, []byte, error) {
-	var cfg config.Config
-	if s.configMgr != nil {
-		cfg = s.configMgr.Get()
-	} else {
-		cfg = config.Config{Mirror: config.DefaultMirror}
-	}
-	prefixes := config.GitHubFallbackPrefixes(cfg.Mirror, cfg)
-
-	var lastErr error
-	for _, prefix := range prefixes {
-		label := mirrorLabelForPrefix(prefix)
-		u := s.appsURL
-		if prefix != "" {
-			u = prefix + s.appsURL
-		}
-
-		if onProgress != nil {
-			onProgress(FetchProgress{Mirror: label, URL: prefix, Status: "trying"})
-		}
-
-		apps, raw, err := s.fetchURL(ctx, u)
-		if err == nil {
-			if onProgress != nil {
-				onProgress(FetchProgress{Mirror: label, URL: prefix, Status: "success"})
-			}
-			return apps, raw, nil
-		}
-
-		if onProgress != nil {
-			onProgress(FetchProgress{Mirror: label, URL: prefix, Status: "failed", Error: err.Error()})
-		}
-		lastErr = err
-	}
-	return nil, nil, lastErr
-}
-
-func mirrorLabelForPrefix(prefix string) string {
-	if prefix == "" {
-		return "直连 GitHub"
-	}
-	for _, m := range config.GitHubMirrorOptions() {
-		if m.URL == prefix {
-			return m.Label
-		}
-	}
-	return prefix
-}
-
-func (s *FNOSAppsSource) fetchURL(ctx context.Context, url string) ([]RemoteApp, []byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, nil, fmt.Errorf("build apps.json request: %w", err)
-	}
-
-	resp, err := s.httpClient.Do(req)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, nil, fmt.Errorf("apps.json http status: %s", resp.Status)
-	}
-
-	raw, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, nil, fmt.Errorf("read apps.json response: %w", err)
-	}
-
-	apps, err := s.decodeApps(raw)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	return apps, raw, nil
-}
-
-func (s *FNOSAppsSource) decodeApps(raw []byte) ([]RemoteApp, error) {
+func (s *FNOSAppsSource) decodeApps(raw []byte, prefix string) ([]RemoteApp, error) {
 	var payload appsJSONPayload
 	if err := json.Unmarshal(raw, &payload); err != nil {
-		return nil, fmt.Errorf("decode apps.json: %w", err)
+		return nil, fmt.Errorf("解析 apps.json 失败：%w", err)
 	}
 
-	prefix := s.mirrorPrefix()
 	apps := make([]RemoteApp, 0, len(payload.Apps))
 	for _, item := range payload.Apps {
 		if !s.supportsPlatform(item.Platforms) {
@@ -226,7 +134,6 @@ func (s *FNOSAppsSource) decodeApps(raw []byte) ([]RemoteApp, error) {
 			ServicePort:     item.ServicePort,
 			Platforms:       item.Platforms,
 			FpkURL:          directURL,
-			IconURL:         item.IconURL,
 			DownloadCount:   item.DownloadCount,
 			AppType:         item.AppType,
 			Category:        item.Category,
@@ -234,10 +141,8 @@ func (s *FNOSAppsSource) decodeApps(raw []byte) ([]RemoteApp, error) {
 			PostInstallNote: item.PostInstallNote,
 		}
 
-		if prefix != "" {
-			if item.IconURL != "" {
-				app.IconURL = prefix + item.IconURL
-			}
+		if item.IconURL != "" {
+			app.IconURL = prefix + item.IconURL
 		}
 
 		apps = append(apps, app)
@@ -280,7 +185,7 @@ func (s *FNOSAppsSource) readCache() ([]RemoteApp, error) {
 		return nil, fmt.Errorf("read apps cache %q: %w", s.cachePath, err)
 	}
 
-	apps, err := s.decodeApps(raw)
+	apps, err := s.decodeApps(raw, s.offlineIconPrefix())
 	if err != nil {
 		return nil, fmt.Errorf("decode cached apps: %w", err)
 	}
@@ -298,7 +203,7 @@ func (s *FNOSAppsSource) readLocal() ([]RemoteApp, error) {
 		return nil, fmt.Errorf("read local apps %q: %w", s.localPath, err)
 	}
 
-	apps, err := s.decodeApps(raw)
+	apps, err := s.decodeApps(raw, s.offlineIconPrefix())
 	if err != nil {
 		return nil, fmt.Errorf("decode local apps %q: %w", s.localPath, err)
 	}

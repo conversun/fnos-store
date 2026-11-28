@@ -55,6 +55,12 @@ const DetailRow: React.FC<{ icon: React.ElementType; label: string; children: Re
 
 const AppDetailDialog: React.FC<AppDetailDialogProps> = ({ app, open, onOpenChange, onInstall, onUpdate, onIgnoreUpdate, onUnignoreUpdate, onUninstall, operation }) => {
   const locale = useLocale();
+  const iconUrl = app?.icon_url;
+  const [iconState, setIconState] = React.useState({ url: iconUrl, failed: false });
+  if (iconState.url !== iconUrl) {
+    setIconState({ url: iconUrl, failed: false });
+  }
+
   if (!app) return null;
 
   const isInstalled = app.installed;
@@ -96,10 +102,14 @@ const AppDetailDialog: React.FC<AppDetailDialogProps> = ({ app, open, onOpenChan
       <DialogContent className="sm:max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <DialogHeader>
           <div className="flex items-center gap-3">
-            {app.icon_url ? (
+            {iconUrl && !iconState.failed ? (
               <img
-                src={app.icon_url}
+                key={iconUrl}
+                src={iconUrl}
                 alt={app.display_name}
+                loading="lazy"
+                decoding="async"
+                onError={() => setIconState({ url: iconUrl, failed: true })}
                 className="w-12 h-12 rounded-xl object-cover bg-background dark:bg-muted/60 dark:ring-1 dark:ring-border/50 shrink-0"
               />
             ) : (

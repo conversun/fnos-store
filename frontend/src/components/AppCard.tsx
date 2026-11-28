@@ -36,6 +36,12 @@ interface AppCardProps {
 
 const AppCard: React.FC<AppCardProps> = ({ app, operation, onInstall, onUpdate, onUninstall, onCleanup, onDetail, onCancelOp, upgradeAllowed = true }) => {
   useLocale();
+  const iconUrl = app.icon_url;
+  const [iconState, setIconState] = React.useState({ url: iconUrl, failed: false });
+  if (iconState.url !== iconUrl) {
+    setIconState({ url: iconUrl, failed: false });
+  }
+
   const isInstalled = app.installed;
   const canUpdate = isInstalled && app.has_update;
 
@@ -70,10 +76,14 @@ const AppCard: React.FC<AppCardProps> = ({ app, operation, onInstall, onUpdate, 
 
         <div className="flex items-start gap-3 cursor-pointer" onClick={() => onDetail?.(app)}>
           <div className="shrink-0">
-            {app.icon_url ? (
+            {iconUrl && !iconState.failed ? (
               <img
-                src={app.icon_url}
+                key={iconUrl}
+                src={iconUrl}
                 alt={app.display_name}
+                loading="lazy"
+                decoding="async"
+                onError={() => setIconState({ url: iconUrl, failed: true })}
                 className="w-11 h-11 rounded-xl object-cover bg-background dark:bg-muted/60 dark:ring-1 dark:ring-border/50"
               />
             ) : (

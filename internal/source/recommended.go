@@ -5,11 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
-	"time"
 
 	"fnos-store/internal/config"
 )
@@ -31,7 +28,7 @@ type recommendedPayload struct {
 }
 
 type RecommendedSource struct {
-	httpClient     *http.Client
+	fetcher        catalogFetcher
 	recommendedURL string
 	cachePath      string
 	localPath      string
@@ -40,7 +37,7 @@ type RecommendedSource struct {
 
 func NewRecommendedSource(cachePath, localPath string, cfgMgr *config.Manager) *RecommendedSource {
 	return &RecommendedSource{
-		httpClient:     &http.Client{Timeout: 20 * time.Second},
+		fetcher:        newCatalogFetcher(),
 		recommendedURL: defaultRecommendedJSONURL,
 		cachePath:      cachePath,
 		localPath:      localPath,
@@ -49,44 +46,11 @@ func NewRecommendedSource(cachePath, localPath string, cfgMgr *config.Manager) *
 }
 
 func (s *RecommendedSource) FetchRecommendedApps(ctx context.Context) ([]RecommendedApp, error) {
-	var cfg config.Config
-	if s.configMgr != nil {
-		cfg = s.configMgr.Get()
-	} else {
-		cfg = config.Config{Mirror: config.DefaultMirror}
+	decode := func(raw []byte, _ string) ([]RecommendedApp, error) {
+		return s.decodeRecommended(raw)
 	}
-
-	for _, prefix := range config.GitHubFallbackPrefixes(cfg.Mirror, cfg) {
-		url := s.recommendedURL
-		if prefix != "" {
-			url = prefix + s.recommendedURL
-		}
-
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-		if err != nil {
-			continue
-		}
-
-		resp, err := s.httpClient.Do(req)
-		if err != nil {
-			continue
-		}
-
-		raw, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if err != nil {
-			continue
-		}
-
-		if resp.StatusCode != http.StatusOK {
-			continue
-		}
-
-		apps, err := s.decodeRecommended(raw)
-		if err != nil {
-			continue
-		}
-
+	apps, raw, err := fetchCatalog(ctx, s.fetcher, catalogConfig(s.configMgr), s.recommendedURL, decode, nil)
+	if err == nil {
 		_ = s.writeCache(raw)
 		return apps, nil
 	}
