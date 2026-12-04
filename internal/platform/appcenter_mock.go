@@ -122,6 +122,16 @@ func (m *MockAppCenter) UpgradeFpk(_ context.Context, fpkPath string, _ []Wizard
 	return m.InstallFpk(fpkPath, 1)
 }
 
+func (m *MockAppCenter) UpgradeFpkWithConfirmation(_ context.Context, fpkPath string, _ []WizardParam, _ bool) error {
+	return m.InstallFpk(fpkPath, 1)
+}
+
+// FetchPackageVerification in the dev mock reports a verified package, so
+// local macOS development never has to answer the unsigned dialog.
+func (m *MockAppCenter) FetchPackageVerification(_ context.Context, _ string) (*PackageVerificationResult, error) {
+	return &PackageVerificationResult{Status: "verified", RequiresConfirmation: false}, nil
+}
+
 // FetchWizard reports no wizard in the dev mock: the form definitions live in
 // real fpk packages, which macOS development does not have.
 func (m *MockAppCenter) FetchWizard(_ context.Context, _ string) (*AppWizard, error) {
