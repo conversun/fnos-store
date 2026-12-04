@@ -64,7 +64,7 @@ func (s *Server) handlePostStoreUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	s.runSelfUpdate(w, r, app)
+	s.runSelfUpdate(w, r, app, parseConfirmUnsigned(r))
 }
 
 func (s *Server) storeVersion() string {
