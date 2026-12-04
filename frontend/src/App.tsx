@@ -8,9 +8,10 @@ import AppDetailDialog from './components/AppDetailDialog';
 import ProgressOverlay from './components/ProgressOverlay';
 import SettingsDialog from './components/SettingsDialog';
 import WizardDialog from './components/WizardDialog';
+import UnsignedPackageDialog from './components/UnsignedPackageDialog';
 import RecommendedAppCard from './components/RecommendedAppCard';
-import { fetchApps, triggerCheck, installApp, updateApp, uninstallApp, cleanupApp, fetchStatus, fetchStoreUpdate, triggerStoreUpdate, reloadApps, ignoreUpdate, unignoreUpdate, fetchRecommended, fetchWizard } from './api/client';
-import type { AppInfo, AppOperation, SSECallback, RecommendedApp, AppWizard, WizardParam } from './api/client';
+import { fetchApps, triggerCheck, installApp, updateApp, uninstallApp, cleanupApp, fetchStatus, fetchStoreUpdate, triggerStoreUpdate, reloadApps, ignoreUpdate, unignoreUpdate, fetchRecommended, fetchWizard, fetchSettings, fetchPackageVerification } from './api/client';
+import type { AppInfo, AppOperation, SSECallback, RecommendedApp, AppWizard, WizardParam, PackageVerificationInfo } from './api/client';
 import { toast } from "sonner"
 import { Toaster } from "@/components/ui/sonner"
 import { ReportFailureDialog } from './components/ReportFailureDialog';
@@ -104,6 +105,13 @@ const App: React.FC = () => {
   const [activeCategory, setActiveCategory] = useState<CategoryKey | null>(null);
   const [pendingUninstallApp, setPendingUninstallApp] = useState<AppInfo | null>(null);
   const [pendingCleanupApp, setPendingCleanupApp] = useState<AppInfo | null>(null);
+  // Upgrade preflight. The resolver lets handleUpdate await a real user
+  // decision instead of guessing from a stored fingerprint.
+  const [unsignedPrompt, setUnsignedPrompt] = useState<{
+    info: PackageVerificationInfo;
+    resolve: (accepted: boolean) => void;
+  } | null>(null);
+  const unsignedPromptRef = useRef(false);
   // Apps can declare an install-time form (fnos/wizard/install). When one
   // exists we ask first, then install with the answers — matching what the
   // native App Center does. Previously the store silently accepted defaults,
@@ -378,10 +386,40 @@ const App: React.FC = () => {
 
   const handleUpdate = useCallback(async (app: AppInfo) => {
     const appname = app.appname;
-    if (appOperationsRef.current.has(appname)) return;
+    if (appOperationsRef.current.has(appname) || unsignedPromptRef.current) return;
+
+    // Preflight: the daemon's signature verdict decides whether a human must
+    // confirm. Only a MISSING signature is confirmable; invalid/unverifiable
+    // packages are refused here and the backend refuses them again.
+    let allowUnsigned = false;
+    try {
+      const settings = await fetchSettings();
+      if (!settings.trust_unsigned) {
+        const verification = await fetchPackageVerification(appname);
+        if (verification.status === 'invalid' || verification.status === 'unavailable') {
+          toast.error(t('安装包签名校验失败，已中止更新'), { description: verification.reason });
+          return;
+        }
+        if (verification.status === 'unsigned' && verification.requires_confirmation) {
+          unsignedPromptRef.current = true;
+          allowUnsigned = await new Promise<boolean>((resolve) => {
+            setUnsignedPrompt({ info: verification, resolve });
+          });
+          unsignedPromptRef.current = false;
+          if (!allowUnsigned) {
+            toast.info(t('已取消'));
+            return;
+          }
+        }
+      }
+    } catch (error) {
+      console.error(error);
+      toast.error(t('无法检查安装包签名'));
+      return;
+    }
 
     const handler = createSSEHandler(app, 'update');
-    const handle = updateApp(appname, handler);
+    const handle = updateApp(appname, handler, allowUnsigned);
     setAppOp(appname, {
       step: 'starting',
       progress: 0,
@@ -1145,6 +1183,21 @@ const App: React.FC = () => {
         />
       )}
       
+      {unsignedPrompt && (
+        <UnsignedPackageDialog
+          open
+          info={unsignedPrompt.info}
+          onCancel={() => {
+            unsignedPrompt.resolve(false);
+            setUnsignedPrompt(null);
+          }}
+          onConfirm={() => {
+            unsignedPrompt.resolve(true);
+            setUnsignedPrompt(null);
+          }}
+        />
+      )}
+
       {settingsVisible && (
         <SettingsDialog
             visible={settingsVisible}
