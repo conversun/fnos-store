@@ -338,10 +338,31 @@ func (p *installPipeline) setDefaultVolume(volume int) error {
 // upgradeFpk drives the daemon's data-preserving upgrade. It deliberately has
 // no install-local fallback: a failed RPC upgrade leaves the app untouched,
 // whereas falling back would destroy it.
-func (p *installPipeline) upgradeFpk(ctx context.Context, fpkPath string) error {
+func (p *installPipeline) upgradeFpk(ctx context.Context, fpkPath string, allowUnsigned bool) error {
 	return p.queue.WithCLI(func() error {
-		return p.ac.UpgradeFpk(ctx, fpkPath, nil)
+		return p.ac.UpgradeFpkWithConfirmation(ctx, fpkPath, nil, allowUnsigned)
 	})
+}
+
+// fetchPackageVerification stages the candidate fpk and asks the daemon for
+// its signature verdict, without touching the installed app. Used by the
+// preflight endpoint that drives the unsigned-package dialog.
+func (p *installPipeline) fetchPackageVerification(ctx context.Context, app core.AppInfo) (*platform.PackageVerificationResult, error) {
+	fpkPath, err := p.downloadFpkQuiet(ctx, app)
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(fpkPath)
+
+	var result *platform.PackageVerificationResult
+	if err := p.queue.WithCLI(func() error {
+		var e error
+		result, e = p.ac.FetchPackageVerification(ctx, fpkPath)
+		return e
+	}); err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 // installFpkWithWizard installs through the daemon so the app's own install
@@ -795,7 +816,7 @@ func chooseInstallRoute(opName string, daemonAvailable bool) installRoute {
 	return routeInstallLocal
 }
 
-func (p *installPipeline) runStandard(ctx context.Context, stream *sseStream, opName string, app core.AppInfo, params []platform.WizardParam, refreshFn func(context.Context) error) {
+func (p *installPipeline) runStandard(ctx context.Context, stream *sseStream, opName string, app core.AppInfo, params []platform.WizardParam, refreshFn func(context.Context) error, allowUnsigned bool) {
 	// Guard first: refuse before downloading, so an affected system never
 	// reaches the uninstall-then-failed-reinstall path.
 	if opName == "update" {
@@ -868,7 +889,7 @@ func (p *installPipeline) runStandard(ctx context.Context, stream *sseStream, op
 	var installStep func() error
 	switch chooseInstallRoute(opName, p.ac.DaemonInstallAvailable()) {
 	case routeDaemonUpgrade:
-		installStep = func() error { return p.upgradeFpk(ctx, fpkPath) }
+		installStep = func() error { return p.upgradeFpk(ctx, fpkPath, allowUnsigned) }
 	case routeDaemonInstall:
 		installStep = func() error { return p.installFpkWithWizard(ctx, fpkPath, volume, params) }
 	default: // routeInstallLocal
@@ -918,7 +939,7 @@ func (p *installPipeline) runStandard(ctx context.Context, stream *sseStream, op
 	_ = stream.sendProgress(progressPayload{Step: "done", NewVersion: newVersion, Message: "操作完成"})
 }
 
-func (p *installPipeline) runSelfUpdate(ctx context.Context, stream *sseStream, app core.AppInfo) {
+func (p *installPipeline) runSelfUpdate(ctx context.Context, stream *sseStream, app core.AppInfo, allowUnsigned bool) {
 	// Self-update is the riskiest path: the child is detached and this process
 	// is killed partway through, so a failure cannot even be reported.
 	if err := p.requireSafeUpgrade(); err != nil {
@@ -971,7 +992,7 @@ func (p *installPipeline) runSelfUpdate(ctx context.Context, stream *sseStream, 
 	// finishes the task after it kills us; waitTask dies with this process, the
 	// operation does not.
 	if err := p.queue.WithCLI(func() error {
-		return p.ac.UpgradeFpk(ctx, fpkPath, nil)
+		return p.ac.UpgradeFpkWithConfirmation(ctx, fpkPath, nil, allowUnsigned)
 	}); err != nil {
 		log.Printf("runSelfUpdate: daemon upgrade failed: %v", err)
 		_ = stream.sendError(fmt.Sprintf("商店更新失败: %v", err))

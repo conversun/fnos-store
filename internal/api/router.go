@@ -105,6 +105,7 @@ func (s *Server) routes() {
 	s.Mux.HandleFunc("POST /api/apps/{appname}/cleanup", s.handleCleanup)
 	s.Mux.HandleFunc("GET /api/apps/{appname}/download", s.handleDownloadFpk)
 	s.Mux.HandleFunc("GET /api/apps/{appname}/wizard", s.handleGetWizard)
+	s.Mux.HandleFunc("GET /api/apps/{appname}/verification", s.handleGetVerification)
 	s.Mux.HandleFunc("GET /api/apps/{appname}/logs", s.handleGetAppLogs)
 	s.Mux.HandleFunc("GET /api/apps/{appname}/diagnostic", s.handleGetAppDiagnostic)
 	s.Mux.HandleFunc("PUT /api/apps/{appname}/ignore-update", s.handleIgnoreUpdate)

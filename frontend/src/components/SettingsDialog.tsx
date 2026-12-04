@@ -71,6 +71,7 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [accessProtection, setAccessProtection] = useState(false);
+  const [trustUnsigned, setTrustUnsigned] = useState(false);
   const [accessToken, setAccessToken] = useState<string | undefined>();
 
   // Speed test state — independent for GitHub and Docker
@@ -110,6 +111,7 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({
         if (cancelled) return;
         setInterval(settings.check_interval_hours);
         setAccessProtection(settings.access_protection ?? false);
+        setTrustUnsigned(settings.trust_unsigned ?? false);
         setAccessToken(undefined);
         const m = settings.mirror || 'gh-proxy';
         const dm = settings.docker_mirror || 'daocloud';
@@ -201,6 +203,7 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({
         custom_github_mirror: customGithubMirror || undefined,
         custom_docker_mirror: customDockerMirror || undefined,
         install_volume: installVolume,
+        trust_unsigned: trustUnsigned,
       });
       onClose();
       if (accessToken !== undefined) window.location.reload();
@@ -246,6 +249,18 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({
                   setAccessProtection(false);
                 }}>{t('关闭访问保护（保存后生效）')}</Button>
               )}
+            </fieldset>
+
+            <fieldset className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <label htmlFor="trust-unsigned" className="text-sm font-medium">{t('信任本商店的未签名包')}</label>
+                  <p className="text-xs text-muted-foreground">
+                    {t('跳过未签名包的更新确认。仅适用于缺少签名的包；签名无效或无法验证的包始终会被拒绝。')}
+                  </p>
+                </div>
+                <Switch id="trust-unsigned" checked={trustUnsigned} onCheckedChange={setTrustUnsigned} />
+              </div>
             </fieldset>
 
             <div className="space-y-2">
