@@ -288,11 +288,44 @@ type wizardInfo struct {
 	HasWizard         bool            `json:"hasWizard"`
 	WizardContent     json.RawMessage `json:"wizardContent"`
 	Docker            bool            `json:"docker"`
+	Distributor       string          `json:"distributor"`
+	Maintainer        string          `json:"maintainer"`
+}
+
+// PackageVerificationResult is what the preflight endpoint returns to the UI.
+// The dialog shows app name, target version, publisher and a short fingerprint;
+// the full fingerprint stays server-side and is re-read at upgrade time.
+type PackageVerificationResult struct {
+	AppName              string `json:"app_name"`
+	Version              string `json:"version"`
+	Publisher            string `json:"publisher"`
+	Status               string `json:"status"`
+	Reason               string `json:"reason"`
+	FingerprintPrefix    string `json:"fingerprint_prefix"`
+	RequiresConfirmation bool   `json:"requires_confirmation"`
+}
+
+// PackageVerification is the daemon's verdict on a staged package's signature.
+// Only "verified" may be upgraded without an explicit confirmation. An
+// "unsigned" package can be user-confirmed by echoing Fingerprint back on the
+// upgrade request; "invalid" and "unavailable" are hard failures, never
+// something a checkbox may override.
+type PackageVerification struct {
+	Status               string `json:"status"`
+	Reason               string `json:"reason"`
+	Fingerprint          string `json:"fingerprint"`
+	RequiresConfirmation bool   `json:"requiresConfirmation"`
 }
 
 type infoResponse struct {
-	WizardInfo wizardInfo `json:"wizardInfo"`
+	WizardInfo          wizardInfo          `json:"wizardInfo"`
+	PackageVerification PackageVerification `json:"packageVerification"`
 }
+
+// ErrUnsignedConfirmationRequired means the user must explicitly accept an
+// unsigned package before an upgrade may proceed. The API layer turns this
+// into a machine-readable preflight response for the confirmation dialog.
+var ErrUnsignedConfirmationRequired = errors.New("未签名安装包需要用户确认")
 
 // UpgradeFpk upgrades an ALREADY-INSTALLED app in place, preserving its data.
 //
@@ -300,6 +333,54 @@ type infoResponse struct {
 // operation (which stops the app, swaps the payload and keeps @appdata) instead
 // of install-local's uninstall-then-reinstall.
 func (a *LinuxAppCenter) UpgradeFpk(ctx context.Context, fpkPath string, params []WizardParam) error {
+	return a.UpgradeFpkWithConfirmation(ctx, fpkPath, params, false)
+}
+
+// FetchPackageVerification stages an fpk and asks the daemon for its signature
+// verdict without changing the installed app. The UI uses this to decide
+// whether to show the unsigned-package confirmation dialog before starting an
+// upgrade. It takes the same CLI lock as a real operation so a preview can
+// never race a live upgrade.
+func (a *LinuxAppCenter) FetchPackageVerification(ctx context.Context, fpkPath string) (*PackageVerificationResult, error) {
+	staged, err := a.StageFpk(ctx, fpkPath)
+	if err != nil {
+		return nil, err
+	}
+	var info infoResponse
+	if err := daemonCall(ctx, routeUpdateInfo, map[string]any{
+		"appName":       staged.AppName,
+		"updateVersion": staged.Version,
+		"packageType":   staged.PackageType,
+		"language":      "zh-CN",
+	}, &info); err != nil {
+		return nil, err
+	}
+	pv := info.PackageVerification
+	publisher := info.WizardInfo.Distributor
+	if publisher == "" {
+		publisher = info.WizardInfo.Maintainer
+	}
+	prefix := pv.Fingerprint
+	if len(prefix) > 8 {
+		prefix = prefix[:8]
+	}
+	return &PackageVerificationResult{
+		AppName:              staged.AppName,
+		Version:              staged.Version,
+		Publisher:            publisher,
+		Status:               pv.Status,
+		Reason:               pv.Reason,
+		FingerprintPrefix:    prefix,
+		RequiresConfirmation: pv.RequiresConfirmation || pv.Status != "verified",
+	}, nil
+}
+
+// UpgradeFpkWithConfirmation is the data-preserving daemon upgrade with an
+// explicit user decision for unsigned packages. allowUnsigned must come from a
+// real confirmation (dialog or the persisted trust setting) — never default it
+// to true. The fingerprint is re-read from update/info here, immediately before
+// update/task, so a dialog that sat open for a while cannot make it stale.
+func (a *LinuxAppCenter) UpgradeFpkWithConfirmation(ctx context.Context, fpkPath string, params []WizardParam, allowUnsigned bool) error {
 	staged, err := a.StageFpk(ctx, fpkPath)
 	if err != nil {
 		return err
@@ -328,19 +409,48 @@ func (a *LinuxAppCenter) UpgradeFpk(ctx context.Context, fpkPath string, params 
 	if params == nil {
 		params = []WizardParam{}
 	}
+	// An unsigned package needs the daemon's fingerprint echoed back inside
+	// systemParameters as signatureConfirmation. Without it the daemon logs
+	// "upgrade app" and then drops the task silently — it never reaches the
+	// package-contents check, so the upgrade never happens and the task poll
+	// answers "unknown" (issue: app center 已不再持有该升级任务). The web UI
+	// does exactly this after its "package not signed, continue?" dialog.
+	systemParameters := map[string]any{
+		"agreedToProtocol": true,
+		"installVolumeID":  volume,
+		"dataVolumeId":     volume,
+		"immediateStart":   false,
+	}
+	// Only a MISSING signature may be user-confirmed. "invalid" means the
+	// fingerprint does not match the package contents and "unavailable" means
+	// the daemon could not verify it at all — echoing a fingerprint for either
+	// would silently override a real security verdict. Never auto-confirm
+	// those: fail closed and let the user see why.
+	switch pv := info.PackageVerification; {
+	case pv.Status == "verified" && !pv.RequiresConfirmation:
+		// no confirmation needed
+	case pv.Status == "unsigned" && pv.RequiresConfirmation:
+		if !allowUnsigned {
+			return ErrUnsignedConfirmationRequired
+		}
+		if pv.Fingerprint == "" {
+			return fmt.Errorf("升级前检查失败: app center 未返回安装包指纹，无法确认未签名安装包")
+		}
+		// Fresh from this call, not from the earlier preflight response.
+		systemParameters["signatureConfirmation"] = pv.Fingerprint
+	case pv.Status == "invalid":
+		return fmt.Errorf("升级前检查失败: 应用中心判定安装包签名无效（%s），已中止升级", pv.Reason)
+	default:
+		return fmt.Errorf("升级前检查失败: 无法验证安装包签名（status=%s, reason=%s），已中止升级", pv.Status, pv.Reason)
+	}
 	var task struct {
 		TaskID string `json:"taskId"`
 	}
 	if err := daemonCall(ctx, routeUpdateTask, map[string]any{
-		"appName":       staged.AppName,
-		"updateVersion": staged.Version,
-		"packageType":   staged.PackageType,
-		"systemParameters": map[string]any{
-			"agreedToProtocol": true,
-			"installVolumeID":  volume,
-			"dataVolumeId":     volume,
-			"immediateStart":   false,
-		},
+		"appName":          staged.AppName,
+		"updateVersion":    staged.Version,
+		"packageType":      staged.PackageType,
+		"systemParameters": systemParameters,
 		"customParameters": params,
 		"language":         "zh-CN",
 	}, &task); err != nil {
