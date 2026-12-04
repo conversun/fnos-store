@@ -136,6 +136,14 @@ func (s *stubAppCenter) UpgradeFpk(_ context.Context, _ string, _ []platform.Wiz
 	return s.upgradeErr
 }
 
+func (s *stubAppCenter) UpgradeFpkWithConfirmation(_ context.Context, _ string, _ []platform.WizardParam, _ bool) error {
+	return s.UpgradeFpk(context.Background(), "", nil)
+}
+
+func (s *stubAppCenter) FetchPackageVerification(_ context.Context, _ string) (*platform.PackageVerificationResult, error) {
+	return &platform.PackageVerificationResult{Status: "verified"}, nil
+}
+
 func (s *stubAppCenter) UpgradeCapability() platform.UpgradeCapability {
 	if s.upgradeBlocked {
 		return platform.UpgradeCapability{Allowed: false, PlatformVersion: "1.2.0203", Reason: "该 fnOS 版本更新会删除应用数据"}
@@ -934,7 +942,7 @@ func TestUpdateUsesDaemonUpgradeNotInstallLocal(t *testing.T) {
 	t.Run("update routes to UpgradeFpk", func(t *testing.T) {
 		stub := &stubAppCenter{}
 		p := &installPipeline{queue: NewOperationQueue(), ac: stub}
-		if err := p.upgradeFpk(context.Background(), "/tmp/x.fpk"); err != nil {
+		if err := p.upgradeFpk(context.Background(), "/tmp/x.fpk", false); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if n := atomic.LoadInt32(&stub.nUpgradeFpk); n != 1 {
@@ -948,7 +956,7 @@ func TestUpdateUsesDaemonUpgradeNotInstallLocal(t *testing.T) {
 	t.Run("a failed upgrade does not fall back to install-local", func(t *testing.T) {
 		stub := &stubAppCenter{upgradeErr: errSimulatedUpgrade}
 		p := &installPipeline{queue: NewOperationQueue(), ac: stub}
-		if err := p.upgradeFpk(context.Background(), "/tmp/x.fpk"); err == nil {
+		if err := p.upgradeFpk(context.Background(), "/tmp/x.fpk", false); err == nil {
 			t.Fatal("expected the upgrade error to surface")
 		}
 		if n := atomic.LoadInt32(&stub.nInstallFpk); n != 0 {
