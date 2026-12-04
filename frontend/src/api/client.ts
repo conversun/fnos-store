@@ -261,8 +261,31 @@ export const installApp = (appname: string, onEvent: SSECallback, wizard?: Wizar
   return streamSSE(apiUrl(`/api/apps/${appname}/install${qs}`), onEvent);
 };
 
-export const updateApp = (appname: string, onEvent: SSECallback): SSEHandle => {
-  return streamSSE(apiUrl(`/api/apps/${appname}/update`), onEvent);
+export interface PackageVerificationInfo {
+  app_name: string;
+  version: string;
+  publisher: string;
+  status: string;
+  reason: string;
+  fingerprint_prefix: string;
+  requires_confirmation: boolean;
+}
+
+// Preflight only: stages the candidate package and asks the daemon for its
+// signature verdict. No installed app is touched.
+export const fetchPackageVerification = async (appname: string): Promise<PackageVerificationInfo> => {
+  const response = await fetch(apiUrl(`/api/apps/${encodeURIComponent(appname)}/verification`));
+  if (!response.ok) {
+    throw new Error(`${t('无法检查安装包签名')}: ${response.statusText}`);
+  }
+  return response.json();
+};
+
+export const updateApp = (appname: string, onEvent: SSECallback, allowUnsigned = false): SSEHandle => {
+  // Boolean authorization only. The daemon's fingerprint is time-limited and
+  // the backend re-reads it immediately before submitting the upgrade task.
+  const qs = allowUnsigned ? '?confirm_unsigned=1' : '';
+  return streamSSE(apiUrl(`/api/apps/${appname}/update${qs}`), onEvent);
 };
 
 export const uninstallApp = (appname: string, onEvent: SSECallback): SSEHandle => {
@@ -306,6 +329,7 @@ export interface Settings {
   custom_docker_mirror?: string;
   install_volume: number;
   volume_options?: VolumeOption[];
+  trust_unsigned?: boolean;
 }
 
 export interface MirrorCheckResult {
@@ -349,7 +373,7 @@ export const fetchSettings = async (): Promise<Settings> => {
   return response.json();
 };
 
-export const updateSettings = async (settings: { access_token?: string; check_interval_hours: number; mirror: string; docker_mirror: string; custom_github_mirror?: string; custom_docker_mirror?: string; install_volume: number }): Promise<void> => {
+export const updateSettings = async (settings: { access_token?: string; check_interval_hours: number; mirror: string; docker_mirror: string; custom_github_mirror?: string; custom_docker_mirror?: string; install_volume: number; trust_unsigned?: boolean }): Promise<void> => {
   const response = await mutationFetch(apiUrl('/api/settings'), {
     method: 'PUT',
     headers: {
