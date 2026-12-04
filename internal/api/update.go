@@ -20,9 +20,9 @@ func (s *Server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if s.storeApp != "" && appname == s.storeApp {
-		s.runSelfUpdate(w, r, app)
+		s.runSelfUpdate(w, r, app, parseConfirmUnsigned(r))
 		return
 	}
 
-	s.runInstallLikeOperation(w, r, "update", appname, app, nil)
+	s.runInstallLikeOperation(w, r, "update", appname, app, nil, parseConfirmUnsigned(r))
 }
