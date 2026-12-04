@@ -211,6 +211,18 @@ export const english = {
   '操作完成': 'Operation complete',
   'Docker 镜像拉取完成': 'Docker image pulled',
   '应用说明、安装表单和原始日志保留原始语言。': 'App descriptions, installation forms, and raw logs remain in their original language.',
+  '应用': 'App',
+  '目标版本': 'Target version',
+  '发布者': 'Publisher',
+  '指纹': 'Fingerprint',
+  '未签名安装包': 'Unsigned package',
+  '继续更新': 'Continue update',
+  '无法检查安装包签名': 'Could not check package signature',
+  '安装包签名校验失败，已中止更新': 'Package signature verification failed; update aborted',
+  '飞牛应用中心无法验证该安装包的签名。继续更新意味着你信任此发布者提供的这个版本。': 'fnOS App Center cannot verify this package’s signature. Continuing means you trust this version from the publisher.',
+  '如果发布者不是你信任的来源，请取消更新。可在设置中开启“信任本商店的未签名包”以跳过此提示；签名无效的包始终会被拒绝。': 'If you do not trust the publisher, cancel the update. You can enable "Trust unsigned packages" in settings to skip this prompt; packages with an invalid signature are always refused.',
+  '信任本商店的未签名包': 'Trust unsigned packages',
+  '跳过未签名包的更新确认。仅适用于缺少签名的包；签名无效或无法验证的包始终会被拒绝。': 'Skip the confirmation for unsigned packages. Applies only to missing signatures; packages with an invalid or unverifiable signature are always refused.',
 } as const;
 
 export type TranslationKey = keyof typeof english;
