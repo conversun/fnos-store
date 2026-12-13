@@ -9,7 +9,7 @@ import ProgressOverlay from './components/ProgressOverlay';
 import SettingsDialog from './components/SettingsDialog';
 import WizardDialog from './components/WizardDialog';
 import RecommendedAppCard from './components/RecommendedAppCard';
-import { fetchApps, triggerCheck, installApp, updateApp, uninstallApp, cleanupApp, fetchStatus, fetchStoreUpdate, triggerStoreUpdate, reloadApps, ignoreUpdate, unignoreUpdate, fetchRecommended, fetchWizard } from './api/client';
+import { appDownloadUrl, fetchApps, triggerCheck, installApp, updateApp, uninstallApp, cleanupApp, fetchStatus, fetchStoreUpdate, triggerStoreUpdate, reloadApps, ignoreUpdate, unignoreUpdate, fetchRecommended, fetchWizard } from './api/client';
 import type { AppInfo, AppOperation, SSECallback, RecommendedApp, AppWizard, WizardParam } from './api/client';
 import { toast } from "sonner"
 import { Toaster } from "@/components/ui/sonner"
@@ -57,6 +57,23 @@ const CATEGORIES = [
 type CategoryKey = typeof CATEGORIES[number]['key'];
 
 type SortKey = 'default' | 'downloads' | 'name' | 'updated';
+
+function showPackageConfirmation(appname: string, name: string, operation: 'install' | 'update') {
+  toast.info(t('{name} 需要确认安装包签名', { name }), {
+    duration: 15000,
+    description: (
+      <>
+        {t('请在系统「应用中心 → 手动安装」中选择下载的 FPK 并确认签名。')}
+        {operation === 'update' && <p>{t('升级时请保留数据，不要先卸载应用。')}</p>}
+      </>
+    ),
+    action: (
+      <Button asChild size="sm" className="shrink-0 rounded-full">
+        <a href={appDownloadUrl(appname)} download>{t('下载 FPK')}</a>
+      </Button>
+    ),
+  });
+}
 
 const App: React.FC = () => {
   const locale = useLocale();
@@ -154,6 +171,15 @@ const App: React.FC = () => {
     });
   }, []);
 
+  const clearSelfUpdate = useCallback(() => {
+    if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
+    pollTimerRef.current = null;
+    selfUpdateRestartSeenRef.current = false;
+    selfUpdateActiveRef.current = false;
+    setSelfUpdateActive(false);
+    setSelfUpdateState(null);
+  }, []);
+
   const pollForRestart = useCallback(() => {
     // Dedup: createSSEHandler and handleStoreUpdate may both call this.
     if (pollTimerRef.current) return;
@@ -163,8 +189,9 @@ const App: React.FC = () => {
       pollTimerRef.current = null;
       try {
         await fetchStatus();
-        window.location.reload();
+        if (selfUpdateRestartSeenRef.current) window.location.reload();
       } catch {
+        if (!selfUpdateRestartSeenRef.current) return;
         retries++;
         if (retries > 30) {
           setSelfUpdateState({ message: t('重启超时，请手动刷新页面'), progress: 100 });
@@ -255,6 +282,13 @@ const App: React.FC = () => {
     }
 
     if (data.step === 'error') {
+      if (operation !== 'uninstall' && data.code === 'package_confirmation_required') {
+        if (selfUpdateRestartSeenRef.current) clearSelfUpdate();
+        setAppOp(appname, null);
+        showPackageConfirmation(appname, app.display_name, operation);
+        loadApps();
+        return;
+      }
       const lastStep = appOperationsRef.current.get(appname)?.step || 'starting';
       toast.error(t('应用操作失败'), {
         description: `${t('原始诊断信息')}: ${data.message || t('发生未知错误')}`,
@@ -288,7 +322,7 @@ const App: React.FC = () => {
       downloaded: data.downloaded,
       total: data.total,
     });
-  }, [setAppOp]);
+  }, [clearSelfUpdate, pollForRestart, setAppOp]);
 
   const handleCheck = async () => {
     setChecking(true);
@@ -361,18 +395,18 @@ const App: React.FC = () => {
     setWizardApp(app);
     setWizardLoading(true);
     setWizardDef(null);
-    try {
-      const w = await fetchWizard(app.appname);
-      if (w.has_wizard && (w.content?.length ?? 0) > 0) {
-        setWizardDef(w);
-        setWizardLoading(false);
-        return;
-      }
-    } catch {
-      // ignore — fall through and install with defaults
+    const w = await fetchWizard(app.appname).catch(() => null);
+    setWizardLoading(false);
+    if (w?.requires_package_confirmation === true) {
+      setWizardApp(null);
+      showPackageConfirmation(app.appname, app.display_name, 'install');
+      return;
+    }
+    if (w?.has_wizard && (w.content?.length ?? 0) > 0) {
+      setWizardDef(w);
+      return;
     }
     setWizardApp(null);
-    setWizardLoading(false);
     void runInstall(app);
   }, [runInstall]);
 
@@ -537,12 +571,14 @@ const App: React.FC = () => {
         return;
       }
       if (data.step === 'error') {
+        clearSelfUpdate();
+        if (data.code === 'package_confirmation_required') {
+          showPackageConfirmation(data.appname || 'fnos-apps-store', 'fnOS Apps', 'update');
+          return;
+        }
         toast.error(t('商店更新失败'), {
           description: data.message ? `${t('原始诊断信息')}: ${data.message}` : undefined,
         });
-        setSelfUpdateActive(false);
-        selfUpdateActiveRef.current = false;
-        setSelfUpdateState(null);
         return;
       }
       setSelfUpdateState({
@@ -566,11 +602,9 @@ const App: React.FC = () => {
       }
       console.error(error);
       toast.error(t('商店更新失败'));
-      setSelfUpdateActive(false);
-      selfUpdateActiveRef.current = false;
-      setSelfUpdateState(null);
+      clearSelfUpdate();
     }
-  }, []);
+  }, [clearSelfUpdate, pollForRestart]);
 
   const filteredApps = apps.filter(app => {
     if (activeFilter === 'installed' && !app.installed) return false;

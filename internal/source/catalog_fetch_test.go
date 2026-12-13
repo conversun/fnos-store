@@ -102,6 +102,26 @@ func TestFetchAppsUsesSuccessfulMirrorForIcons(t *testing.T) {
 	}
 }
 
+func TestDecodeAppsServicePortSpecs(t *testing.T) {
+	src := NewFNOSAppsSource("", "", nil)
+	apps, err := src.decodeApps([]byte(`{"apps":[
+		{"appname":"legacy","service_port":8080},
+		{"appname":"mixed","service_port":8000,"service_port_spec":"${wizard_http_port}, 8443"}
+	]}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(apps) != 2 {
+		t.Fatalf("got %d apps, want 2", len(apps))
+	}
+	if app := apps[0]; app.ServicePort != 8080 || app.ServicePortSpec != "" {
+		t.Errorf("legacy entry: service port = %d, spec = %q", app.ServicePort, app.ServicePortSpec)
+	}
+	if app := apps[1]; app.ServicePort != 8000 || app.ServicePortSpec != "${wizard_http_port}, 8443" {
+		t.Errorf("mixed entry: service port = %d, spec = %q", app.ServicePort, app.ServicePortSpec)
+	}
+}
+
 func writeCatalogTestCache(t *testing.T, payload string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "catalog.json")

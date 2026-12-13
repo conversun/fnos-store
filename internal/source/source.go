@@ -14,6 +14,7 @@ type RemoteApp struct {
 	FilePrefix      string
 	FpkVersion      string
 	ServicePort     int
+	ServicePortSpec string
 	Platforms       []string
 	FpkURL          string
 	IconURL         string

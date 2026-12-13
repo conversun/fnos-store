@@ -16,16 +16,17 @@ const (
 )
 
 type AppInfo struct {
-	AppName     string
-	DisplayName string
-	Description string
-	HomepageURL string
-	UpdatedAt   string
-	ServicePort int
-	Platform    string
-	Source      string
-	IconURL     string
-	Installed   bool
+	AppName         string
+	DisplayName     string
+	Description     string
+	HomepageURL     string
+	UpdatedAt       string
+	ServicePort     int
+	ServicePortSpec string
+	Platform        string
+	Source          string
+	IconURL         string
+	Installed       bool
 	// InstalledVersion is the installed manifest's `version` field. It is the
 	// UPSTREAM version string and is NOT comparable with LatestVersion: the two
 	// come from different producers and routinely disagree (headscale ships
@@ -78,6 +79,7 @@ func (r *Registry) Merge(local []Manifest, remote []source.RemoteApp, installedT
 			HomepageURL:     item.HomepageURL,
 			UpdatedAt:       item.UpdatedAt,
 			ServicePort:     item.ServicePort,
+			ServicePortSpec: item.ServicePortSpec,
 			Platform:        strings.Join(item.Platforms, ","),
 			Source:          item.Source,
 			IconURL:         item.IconURL,
@@ -93,12 +95,21 @@ func (r *Registry) Merge(local []Manifest, remote []source.RemoteApp, installedT
 			PostInstallNote: item.PostInstallNote,
 		}
 
+		if ports := ParseServicePortSpec(app.ServicePortSpec); len(ports) > 0 {
+			if ports[0].Port != 0 {
+				app.ServicePort = ports[0].Port
+			}
+		} else {
+			app.ServicePortSpec = ""
+			if installed && app.ServicePort == 0 {
+				app.ServicePort = localManifest.ServicePort
+				app.ServicePortSpec = localManifest.ServicePortSpec
+			}
+		}
+
 		if installed {
 			app.InstalledVersion = localManifest.Version
 			app.InstalledFpkVersion = localManifest.FpkVersion
-			if app.ServicePort == 0 {
-				app.ServicePort = localManifest.ServicePort
-			}
 			if app.Platform == "" {
 				app.Platform = localManifest.Platform
 			}

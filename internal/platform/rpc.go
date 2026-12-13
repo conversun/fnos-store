@@ -292,6 +292,26 @@ type wizardInfo struct {
 
 type infoResponse struct {
 	WizardInfo wizardInfo `json:"wizardInfo"`
+	// Observed on fnOS 1.2.1202. Older daemons omit packageVerification.
+	PackageVerification struct {
+		RequiresConfirmation bool `json:"requiresConfirmation"`
+	} `json:"packageVerification"`
+}
+
+func stagedPackageInfo(ctx context.Context, staged *StagedPackage) (infoResponse, error) {
+	route, versionKey := routeInstallInfo, "version"
+	if staged.Installed {
+		// The install route rejects already-installed apps.
+		route, versionKey = routeUpdateInfo, "updateVersion"
+	}
+	var info infoResponse
+	err := daemonCall(ctx, route, map[string]any{
+		"appName":     staged.AppName,
+		versionKey:    staged.Version,
+		"packageType": staged.PackageType,
+		"language":    "zh-CN",
+	}, &info)
+	return info, err
 }
 
 // UpgradeFpk upgrades an ALREADY-INSTALLED app in place, preserving its data.
@@ -305,23 +325,25 @@ func (a *LinuxAppCenter) UpgradeFpk(ctx context.Context, fpkPath string, params 
 		return err
 	}
 	if !staged.Installed {
+		removeStagedPackage(staged.Path)
 		return fmt.Errorf("%s 尚未安装，无法执行升级", staged.AppName)
 	}
 
-	var info infoResponse
-	if err := daemonCall(ctx, routeUpdateInfo, map[string]any{
-		"appName":       staged.AppName,
-		"updateVersion": staged.Version,
-		"packageType":   staged.PackageType,
-		"language":      "zh-CN",
-	}, &info); err != nil {
+	info, err := stagedPackageInfo(ctx, staged)
+	if err != nil {
+		removeStagedPackage(staged.Path)
 		return fmt.Errorf("升级前检查失败: %w", err)
+	}
+	if info.PackageVerification.RequiresConfirmation {
+		removeStagedPackage(staged.Path)
+		return ErrPackageConfirmationRequired
 	}
 
 	// Pin to the volume the app already occupies. The daemon reports it, so we
 	// never have to consult the broken `appcenter-cli default-volume` getter.
 	volume := info.WizardInfo.InstalledVolumeID
 	if volume <= 0 {
+		removeStagedPackage(staged.Path)
 		return fmt.Errorf("无法确定 %s 当前所在的存储卷，已中止升级以保护现有数据", staged.AppName)
 	}
 
@@ -641,8 +663,8 @@ func (a *LinuxAppCenter) DaemonInstallAvailable() bool {
 	return false
 }
 
-// FetchWizard stages an fpk and returns its install-time form definition
-// WITHOUT installing anything.
+// FetchWizard stages an fpk and returns its install-time form definition and
+// signature confirmation requirement without installing anything.
 //
 // Staging is a read-only operation from the app's point of view: the daemon
 // unpacks the package to its download area and identifies it. Verified on a
@@ -657,36 +679,18 @@ func (a *LinuxAppCenter) FetchWizard(ctx context.Context, fpkPath string) (*AppW
 	// wizard the user then cancels must not leave a full unpacked copy behind.
 	defer removeStagedPackage(staged.Path)
 
-	route := routeInstallInfo
-	body := map[string]any{
-		"appName":     staged.AppName,
-		"version":     staged.Version,
-		"packageType": staged.PackageType,
-		"language":    "zh-CN",
-	}
-	if staged.Installed {
-		// An installed app answers on the update route; the install route
-		// would reject it.
-		route = routeUpdateInfo
-		body = map[string]any{
-			"appName":       staged.AppName,
-			"updateVersion": staged.Version,
-			"packageType":   staged.PackageType,
-			"language":      "zh-CN",
-		}
-	}
-
-	var info infoResponse
-	if err := daemonCall(ctx, route, body, &info); err != nil {
+	info, err := stagedPackageInfo(ctx, staged)
+	if err != nil {
 		return nil, fmt.Errorf("读取安装向导失败: %w", err)
 	}
 	w := info.WizardInfo
 	return &AppWizard{
-		AppName:         staged.AppName,
-		Version:         staged.Version,
-		HasWizard:       w.HasWizard,
-		Content:         w.WizardContent,
-		InstallVolumeID: w.InstalledVolumeID,
+		AppName:                     staged.AppName,
+		Version:                     staged.Version,
+		HasWizard:                   w.HasWizard,
+		Content:                     w.WizardContent,
+		InstallVolumeID:             w.InstalledVolumeID,
+		RequiresPackageConfirmation: info.PackageVerification.RequiresConfirmation,
 	}, nil
 }
 
@@ -705,10 +709,22 @@ func (a *LinuxAppCenter) InstallFpkWithWizard(ctx context.Context, fpkPath strin
 	if staged.Installed {
 		// Routing an installed app here would make the daemon treat it as a
 		// fresh install; callers must use UpgradeFpk, which preserves data.
+		removeStagedPackage(staged.Path)
 		return fmt.Errorf("%s 已安装，请使用更新功能", staged.AppName)
 	}
 	if volume <= 0 {
+		removeStagedPackage(staged.Path)
 		return fmt.Errorf("未指定安装存储卷")
+	}
+
+	info, err := stagedPackageInfo(ctx, staged)
+	if err != nil {
+		removeStagedPackage(staged.Path)
+		return fmt.Errorf("安装前检查失败: %w", err)
+	}
+	if info.PackageVerification.RequiresConfirmation {
+		removeStagedPackage(staged.Path)
+		return ErrPackageConfirmationRequired
 	}
 	if params == nil {
 		params = []WizardParam{}

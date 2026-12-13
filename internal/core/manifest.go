@@ -7,30 +7,57 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 )
 
 type Manifest struct {
-	AppName        string
-	Version        string
-	FpkVersion     string
-	DisplayName    string
-	Platform       string
-	Maintainer     string
-	MaintainerURL  string
-	Distributor    string
-	DistributorURL string
-	ServicePort    int
-	Description    string
-	Source         string
-	Checksum       string
+	AppName         string
+	Version         string
+	FpkVersion      string
+	DisplayName     string
+	Platform        string
+	Maintainer      string
+	MaintainerURL   string
+	Distributor     string
+	DistributorURL  string
+	ServicePort     int
+	ServicePortSpec string
+	Description     string
+	Source          string
+	Checksum        string
 }
 
 const (
 	manifestFieldWidth      = 16
 	conversunDistributorTag = "conversun"
 )
+
+// ServicePortToken holds either a literal port or an exact wizard field name.
+type ServicePortToken struct {
+	Port        int
+	WizardField string
+}
+
+var servicePortVariable = regexp.MustCompile(`^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$`)
+
+// ParseServicePortSpec returns the primary port followed by secondary ports.
+// It returns no tokens for an empty or invalid spec or the portless sentinel 0.
+func ParseServicePortSpec(spec string) []ServicePortToken {
+	var ports []ServicePortToken
+	for part := range strings.SplitSeq(spec, ",") {
+		part = strings.TrimSpace(part)
+		if port, err := strconv.ParseUint(part, 10, 16); err == nil && port != 0 {
+			ports = append(ports, ServicePortToken{Port: int(port)})
+		} else if match := servicePortVariable.FindStringSubmatch(part); match != nil {
+			ports = append(ports, ServicePortToken{WizardField: match[1]})
+		} else {
+			return nil
+		}
+	}
+	return ports
+}
 
 func ParseManifest(path string) (*Manifest, error) {
 	f, err := os.Open(path)
@@ -72,14 +99,10 @@ func ParseManifest(path string) (*Manifest, error) {
 		case "distributor_url":
 			m.DistributorURL = value
 		case "service_port":
-			if value == "" {
-				continue
+			m.ServicePort, m.ServicePortSpec = 0, ""
+			if ports := ParseServicePortSpec(value); len(ports) > 0 {
+				m.ServicePort, m.ServicePortSpec = ports[0].Port, value
 			}
-			p, parseErr := strconv.Atoi(value)
-			if parseErr != nil {
-				return nil, fmt.Errorf("parse service_port from %q: %w", path, parseErr)
-			}
-			m.ServicePort = p
 		case "desc":
 			m.Description = value
 		case "source":
@@ -114,10 +137,9 @@ func ScanInstalled(appsDir string) ([]Manifest, error) {
 			if errors.Is(parseErr, os.ErrNotExist) {
 				continue
 			}
-			// One unparseable manifest (foreign app, bad service_port, oversized
-			// line) must not blind the store to every OTHER installed app: a
-			// scan-wide failure used to flip the whole catalog to not-installed,
-			// offering 安装 on apps the daemon had registered
+			// A scan-wide failure used to flip the whole catalog to not-installed,
+			// offering 安装 on apps the daemon had registered. Skip unreadable
+			// manifests and oversized lines without affecting other installed apps
 			// (conversun/fnos-apps#280 daidai-panel, #281 mihomo).
 			log.Printf("manifest: skipping %s: %v", manifestPath, parseErr)
 			continue

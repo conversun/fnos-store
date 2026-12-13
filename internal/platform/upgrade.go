@@ -1,6 +1,13 @@
 package platform
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"errors"
+)
+
+// ErrPackageConfirmationRequired marks a package the system App Center requires
+// the user to confirm before installing or upgrading.
+var ErrPackageConfirmationRequired = errors.New("请在系统应用中心手动确认安装包签名。升级时请使用更新功能以保留现有应用数据")
 
 // UpgradeCapability reports whether in-store updates can run safely on this
 // fnOS build.
@@ -75,4 +82,7 @@ type AppWizard struct {
 	// InstallVolumeID is the volume the daemon picked; 0 for a fresh install
 	// where the caller chooses.
 	InstallVolumeID int `json:"install_volume_id,omitempty"`
+	// RequiresPackageConfirmation reports whether the system App Center
+	// requires manual confirmation of the package signature.
+	RequiresPackageConfirmation bool `json:"requires_package_confirmation,omitempty"`
 }

@@ -3,8 +3,7 @@ import { LocalizedDialogContent as DialogContent } from './LocalizedDialogConten
 import { t, useLocale, stepText } from '@/lib/i18n';
 import React from 'react';
 import type { AppInfo, AppOperation } from '../api/client';
-import { availableVersionLabel, installedVersionLabel } from '../api/client';
-import { apiUrl } from '../api/base';
+import { appDownloadUrl, availableVersionLabel, installedVersionLabel } from '../api/client';
 import {
   Dialog,
   DialogHeader,
@@ -226,7 +225,7 @@ const AppDetailDialog: React.FC<AppDetailDialogProps> = ({ app, open, onOpenChan
             asChild
             className="rounded-full px-4"
           >
-            <a href={apiUrl(`/api/apps/${app.appname}/download`)} download>
+            <a href={appDownloadUrl(app.appname)} download>
               <Download className="mr-1.5 h-3.5 w-3.5" />
               {t('下载 fpk')}
             </a>

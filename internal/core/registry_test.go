@@ -158,6 +158,42 @@ func TestMergeOnlyReturnsCatalogApps(t *testing.T) {
 	}
 }
 
+func TestMergeServicePortSpecs(t *testing.T) {
+	const wizardSpec = "${wizard_http_port}, 8443"
+	local := []Manifest{
+		{AppName: "unknown-primary", ServicePort: 9000, ServicePortSpec: "9000"},
+		{AppName: "manifest-only", ServicePort: 7000, ServicePortSpec: "7000,7001"},
+	}
+	remote := []source.RemoteApp{
+		{AppName: "legacy", ServicePort: 8000},
+		{AppName: "static", ServicePort: 8443, ServicePortSpec: "8080,8443"},
+		{AppName: "default-primary", ServicePort: 8000, ServicePortSpec: wizardSpec},
+		{AppName: "unknown-primary", ServicePortSpec: wizardSpec},
+		{AppName: "manifest-only"},
+	}
+
+	r := NewRegistry()
+	r.Merge(local, remote, nil)
+	for _, tc := range []struct {
+		name string
+		port int
+		spec string
+	}{
+		{name: "legacy", port: 8000},
+		{name: "static", port: 8080, spec: "8080,8443"},
+		{name: "default-primary", port: 8000, spec: wizardSpec},
+		{name: "unknown-primary", spec: wizardSpec},
+		{name: "manifest-only", port: 7000, spec: "7000,7001"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, ok := r.Get(tc.name)
+			if !ok || app.ServicePort != tc.port || app.ServicePortSpec != tc.spec {
+				t.Errorf("found = %v, service port = %d, spec = %q; want %d, %q", ok, app.ServicePort, app.ServicePortSpec, tc.port, tc.spec)
+			}
+		})
+	}
+}
+
 // ReconcileInstalled is the daemon-truth backstop: fnOS can register an app
 // whose /var/apps manifest the scan misses, which used to leave the store
 // offering 安装 on an installed app — the daemon then rejected it with

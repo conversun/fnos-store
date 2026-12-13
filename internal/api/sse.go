@@ -5,10 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+
+	"fnos-store/internal/platform"
 )
 
 type progressPayload struct {
 	Step       string `json:"step"`
+	Code       string `json:"code,omitempty"`
 	Progress   int    `json:"progress,omitempty"`
 	Message    string `json:"message,omitempty"`
 	NewVersion string `json:"new_version,omitempty"`
@@ -61,4 +64,15 @@ func (s *sseStream) sendProgress(payload progressPayload) error {
 
 func (s *sseStream) sendError(message string) error {
 	return s.sendProgress(progressPayload{Step: "error", Message: message})
+}
+
+func (s *sseStream) sendOperationError(err error) error {
+	if errors.Is(err, platform.ErrPackageConfirmationRequired) {
+		return s.sendProgress(progressPayload{
+			Step:    "error",
+			Code:    "package_confirmation_required",
+			Message: err.Error(),
+		})
+	}
+	return s.sendError(err.Error())
 }

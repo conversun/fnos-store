@@ -43,6 +43,7 @@ type appsJSONEntry struct {
 	ReleaseTag      string   `json:"release_tag"`
 	FilePrefix      string   `json:"file_prefix"`
 	ServicePort     int      `json:"service_port"`
+	ServicePortSpec string   `json:"service_port_spec,omitempty"`
 	IconURL         string   `json:"icon_url"`
 	DownloadCount   int      `json:"download_count"`
 	AppType         string   `json:"app_type"`
@@ -132,6 +133,7 @@ func (s *FNOSAppsSource) decodeApps(raw []byte, prefix string) ([]RemoteApp, err
 			FilePrefix:      item.FilePrefix,
 			FpkVersion:      item.FpkVersion,
 			ServicePort:     item.ServicePort,
+			ServicePortSpec: item.ServicePortSpec,
 			Platforms:       item.Platforms,
 			FpkURL:          directURL,
 			DownloadCount:   item.DownloadCount,

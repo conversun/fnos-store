@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -547,6 +548,101 @@ func TestPrecheckServicePort(t *testing.T) {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	})
+}
+
+func TestPrecheckServicePortSpec(t *testing.T) {
+	listen := func() (net.Listener, int) {
+		t.Helper()
+		ln, err := net.Listen("tcp", ":0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		return ln, ln.Addr().(*net.TCPAddr).Port
+	}
+	_, busyDefault := listen()
+	_, busyOther := listen()
+	freeListener, free := listen()
+	if err := freeListener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	p := &installPipeline{}
+
+	for _, tc := range []struct {
+		name       string
+		spec       string
+		params     []platform.WizardParam
+		wantBusy   int
+		wantWizard bool
+	}{
+		{
+			name:     "first conflict follows declaration order",
+			spec:     fmt.Sprintf("%d,%d", busyOther, busyDefault),
+			wantBusy: busyOther,
+		},
+		{
+			name:     "detects an occupied secondary static port",
+			spec:     fmt.Sprintf("%d,%d", free, busyOther),
+			wantBusy: busyOther,
+		},
+		{
+			name:     "missing primary answer uses catalog default",
+			spec:     fmt.Sprintf("${wizard_http_port},%d", free),
+			wantBusy: busyDefault,
+		},
+		{
+			name: "exact answers replace the default and ignore unrelated fields",
+			spec: "${wizard_http_port},${wizard_https_port}",
+			params: []platform.WizardParam{
+				{Key: "wizard_smtp_port", Value: fmt.Sprint(busyOther)},
+				{Key: "WIZARD_HTTPS_PORT", Value: fmt.Sprint(busyOther)},
+				{Key: "wizard_http_port", Value: fmt.Sprint(free)},
+			},
+		},
+		{
+			name: "checks secondary wizard answer alongside a static primary",
+			spec: fmt.Sprintf("%d,${wizard_https_port}", free),
+			params: []platform.WizardParam{
+				{Key: "wizard_smtp_port", Value: fmt.Sprint(free)},
+				{Key: "wizard_https_port", Value: fmt.Sprint(busyOther)},
+			},
+			wantBusy:   busyOther,
+			wantWizard: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := core.AppInfo{ServicePort: busyDefault, ServicePortSpec: tc.spec}
+			err := p.precheckServicePort(app, tc.params)
+			if tc.wantBusy == 0 {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("端口 %d 已被占用", tc.wantBusy)) {
+				t.Fatalf("expected conflict on port %d, got %v", tc.wantBusy, err)
+			}
+			if strings.Contains(err.Error(), "安装向导") != tc.wantWizard {
+				t.Errorf("expected wizard guidance = %v, got error %v", tc.wantWizard, err)
+			}
+		})
+	}
+}
+
+func TestServicePortsToCheckDeduplicatesResolvedPorts(t *testing.T) {
+	app := core.AppInfo{
+		ServicePort:     8000,
+		ServicePortSpec: "${wizard_http_port},8443,${wizard_https_port},${wizard_alt_port},8443",
+	}
+	params := []platform.WizardParam{
+		{Key: "wizard_http_port", Value: "8443"},
+		{Key: "wizard_https_port", Value: "9443"},
+		{Key: "wizard_alt_port", Value: "9443"},
+	}
+	want := []servicePortCheck{{port: 8443}, {port: 9443, wizard: true}}
+	if got := servicePortsToCheck(app, params); !slices.Equal(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
 }
 
 // TestSetDefaultVolume locks that the update volume pin drives the documented
@@ -1133,6 +1229,7 @@ func TestStartFailureRecovery(t *testing.T) {
 		name         string
 		startErr     error
 		servicePort  int
+		serviceSpec  string
 		statusScript []string
 		dialOK       bool
 
@@ -1192,6 +1289,28 @@ func TestStartFailureRecovery(t *testing.T) {
 			wantNDial:   0,
 		},
 		{
+			name:         "variable_primary_without_catalog_default_polls_status",
+			startErr:     cliErr,
+			serviceSpec:  "${wizard_http_port},8443",
+			statusScript: []string{"starting", "running"},
+			wantOK:       true,
+			wantBodySub:  "已确认应用实际在运行",
+			wantNStart:   1,
+			wantNStatus:  2,
+		},
+		{
+			name:         "variable_primary_does_not_dial_catalog_default",
+			startErr:     cliErr,
+			servicePort:  port,
+			serviceSpec:  "${wizard_http_port}",
+			statusScript: []string{"starting", "running"},
+			dialOK:       true,
+			wantOK:       true,
+			wantBodySub:  "已确认应用实际在运行",
+			wantNStart:   1,
+			wantNStatus:  2,
+		},
+		{
 			name:         "non_clifailure_not_swallowed",
 			startErr:     errors.New("appcenter-cli start msf: exit status 1"), // plain exec error
 			servicePort:  port,
@@ -1245,7 +1364,8 @@ func TestStartFailureRecovery(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/install", nil)
 			stream := &sseStream{w: rec, r: req, flusher: rec, appname: appName}
 
-			ok := p.startAndConfirm(context.Background(), stream, core.AppInfo{AppName: appName, ServicePort: tc.servicePort})
+			app := core.AppInfo{AppName: appName, ServicePort: tc.servicePort, ServicePortSpec: tc.serviceSpec}
+			ok := p.startAndConfirm(context.Background(), stream, app)
 
 			if ok != tc.wantOK {
 				t.Fatalf("startAndConfirm = %v, want %v", ok, tc.wantOK)

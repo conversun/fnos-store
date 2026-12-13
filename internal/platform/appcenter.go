@@ -87,9 +87,8 @@ type AppCenter interface {
 	// uninstall-then-reinstall and destroys the app when the reinstall fails.
 	UpgradeFpk(ctx context.Context, fpkPath string, params []WizardParam) error
 
-	// FetchWizard returns an app's install-time form definition without
-	// installing anything, so the UI can ask the same questions the native
-	// App Center does.
+	// FetchWizard returns an app's install-time form definition and whether
+	// the package requires manual signature confirmation, without installing it.
 	FetchWizard(ctx context.Context, fpkPath string) (*AppWizard, error)
 
 	// InstallFpkWithWizard installs a not-yet-installed app, passing the

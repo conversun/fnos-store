@@ -74,7 +74,8 @@ func (p *installPipeline) startAndConfirm(ctx context.Context, stream *sseStream
 	// appcenter-cli start answers code 10332. That is the app's nature,
 	// not an install failure: the payload is already on disk. Surface it
 	// as a note rather than failing the whole operation (#226).
-	if app.ServicePort == 0 {
+	spec := core.ParseServicePortSpec(app.ServicePortSpec)
+	if app.ServicePort == 0 && len(spec) == 0 {
 		_ = stream.sendProgress(progressPayload{Step: "starting", Message: "该应用为驱动/工具类（无服务端口），无需启动"})
 		return true
 	}
@@ -90,7 +91,13 @@ func (p *installPipeline) startAndConfirm(ctx context.Context, stream *sseStream
 	log.Printf("startAndConfirm: %s start reported a CLI failure (%v); probing for up to %s before failing", app.AppName, err, startRecoveryTimeout)
 	_ = stream.sendProgress(progressPayload{Step: "starting", Message: "启动返回瞬时错误，正在确认应用实际状态..."})
 
-	if waitForActuallyRunning(ctx, p.appStatus, app.AppName, app.ServicePort,
+	port := app.ServicePort
+	if len(spec) > 0 {
+		// A wizard-selected port can differ from the catalog default. Poll
+		// status alone when the primary port is a variable and its answer is unknown.
+		port = spec[0].Port
+	}
+	if waitForActuallyRunning(ctx, p.appStatus, app.AppName, port,
 		startRecoveryTimeout, startRecoveryNow, startRecoverySleep, startRecoveryDial) {
 		log.Printf("startAndConfirm: %s is actually running despite the start error; treating the install as successful", app.AppName)
 		_ = stream.sendProgress(progressPayload{Step: "starting", Message: "启动返回瞬时错误，已确认应用实际在运行"})
@@ -104,7 +111,7 @@ func (p *installPipeline) startAndConfirm(ctx context.Context, stream *sseStream
 }
 
 // waitForActuallyRunning polls until the app proves itself running — the CLI
-// status says "running" OR the service port accepts a TCP connection — or the
+// status says "running" OR a known service port accepts a TCP connection — or the
 // timeout expires. Both signals are probed every round because each alone can
 // lag: the control plane is eventually consistent on a busy daemon (the 10500
 // reports), and a port can answer before appcenter notices, or vice versa.
@@ -129,9 +136,11 @@ func waitForActuallyRunning(
 		if s, err := status(appname); err == nil && s == "running" {
 			return true
 		}
-		if conn, err := dial("tcp", addr, startRecoveryDialWait); err == nil {
-			_ = conn.Close()
-			return true
+		if port > 0 && port <= 65535 {
+			if conn, err := dial("tcp", addr, startRecoveryDialWait); err == nil {
+				_ = conn.Close()
+				return true
+			}
 		}
 		if !now().Before(deadline) {
 			return false

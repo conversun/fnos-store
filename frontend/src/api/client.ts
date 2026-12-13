@@ -80,6 +80,8 @@ export interface CheckResponse {
 export interface UpdateProgress {
   type?: string;
   step: string;
+  code?: string;
+  appname?: string;
   progress?: number;
   message?: string;
   new_version?: string;
@@ -230,6 +232,7 @@ export interface AppWizard {
   appname: string;
   version?: string;
   has_wizard: boolean;
+  requires_package_confirmation?: boolean;
   /** Raw fnOS wizard definition; rendered as-is so new field types keep working. */
   content?: WizardStep[];
   install_volume_id?: number;
@@ -249,6 +252,8 @@ export interface WizardItem {
   initValue?: string;
   rules?: { required?: boolean; message?: string; min?: number }[];
 }
+
+export const appDownloadUrl = (appname: string) => apiUrl(`/api/apps/${encodeURIComponent(appname)}/download`);
 
 export const fetchWizard = async (appname: string): Promise<AppWizard> => {
   const r = await fetch(apiUrl(`/api/apps/${appname}/wizard`));

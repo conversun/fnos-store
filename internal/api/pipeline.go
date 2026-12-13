@@ -280,42 +280,97 @@ func wizardHostPort(params []platform.WizardParam) int {
 		if !strings.Contains(strings.ToLower(prm.Key), "port") {
 			continue
 		}
-		if v, err := strconv.Atoi(strings.TrimSpace(prm.Value)); err == nil && v > 0 && v < 65536 {
-			return v
+		if port := parseWizardPort(prm.Value); port != 0 {
+			return port
 		}
 	}
 	return 0
 }
 
+func parseWizardPort(answer string) int {
+	port, err := strconv.Atoi(strings.TrimSpace(answer))
+	if err != nil || port < 1 || port > 65535 {
+		return 0
+	}
+	return port
+}
+
+func wizardPortAnswer(field string, params []platform.WizardParam) string {
+	for _, prm := range params {
+		if prm.Key == field {
+			return strings.TrimSpace(prm.Value)
+		}
+	}
+	return ""
+}
+
+type servicePortCheck struct {
+	port   int
+	wizard bool
+}
+
+func servicePortsToCheck(app core.AppInfo, params []platform.WizardParam) []servicePortCheck {
+	spec := core.ParseServicePortSpec(app.ServicePortSpec)
+	if len(spec) == 0 {
+		if port := wizardHostPort(params); port != 0 {
+			return []servicePortCheck{{port: port, wizard: true}}
+		}
+		if app.ServicePort > 0 && app.ServicePort <= 65535 {
+			return []servicePortCheck{{port: app.ServicePort}}
+		}
+		return nil
+	}
+
+	checks := make([]servicePortCheck, 0, len(spec))
+	seen := make(map[int]int, len(spec))
+	for i, token := range spec {
+		port, wizard := token.Port, false
+		if token.WizardField != "" {
+			if answer := wizardPortAnswer(token.WizardField, params); answer != "" {
+				port, wizard = parseWizardPort(answer), true
+			} else if i == 0 {
+				port = app.ServicePort
+			}
+		}
+		if port < 1 || port > 65535 {
+			continue
+		}
+		if j, ok := seen[port]; ok {
+			// Changing a wizard answer cannot free a port also required by a literal.
+			checks[j].wizard = checks[j].wizard && wizard
+			continue
+		}
+		seen[port] = len(checks)
+		checks = append(checks, servicePortCheck{port: port, wizard: wizard})
+	}
+	return checks
+}
+
 // precheckServicePort fails a fresh install BEFORE any download when the
-// port the app will publish is already taken on this box. The wizard's
-// port wins over the catalog default; both are host ports in every app
-// that exposes one. The listen probe sees sockets held by docker-proxy
-// the store itself, and any native service — exactly the holders that make
+// app will publish a port already taken on this box. The listen probe sees
+// sockets held by docker-proxy, the store itself, and any native service that can make
 // Docker's "port is already allocated" abort an appcenter install task
 // halfway, leaving the half-registered app that neither stop, uninstall nor
 // reinstall can clear (conversun/fnos-apps#295). NAT-only published ports
 // hold no socket and pass the probe — best effort, not a guarantee.
 func (p *installPipeline) precheckServicePort(app core.AppInfo, params []platform.WizardParam) error {
-	wizardPort := wizardHostPort(params)
-	port := wizardPort
-	if port == 0 {
-		port = app.ServicePort
-	}
-	if port <= 0 || port >= 65536 {
-		return nil
-	}
-	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
-	if errors.Is(err, syscall.EADDRINUSE) {
-		if wizardPort == 0 {
+	for _, check := range servicePortsToCheck(app, params) {
+		port := check.port
+		ln, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+		if errors.Is(err, syscall.EADDRINUSE) {
+			if check.wizard {
+				return fmt.Errorf("端口 %d 已被占用，已中止安装以免系统残留半安装状态。请先释放该端口，或在安装向导中改用其他端口后重试", port)
+			}
 			return fmt.Errorf("端口 %d 已被占用，已中止安装。请确认占用该端口的服务或容器，释放端口后重试", port)
 		}
-		return fmt.Errorf("端口 %d 已被占用，已中止安装以免系统残留半安装状态。请先释放该端口，或在安装向导中改用其他端口后重试", port)
+		if err != nil {
+			return fmt.Errorf("无法检查端口 %d，已中止安装: %w", port, err)
+		}
+		if err := ln.Close(); err != nil {
+			return err
+		}
 	}
-	if err != nil {
-		return fmt.Errorf("无法检查端口 %d，已中止安装: %w", port, err)
-	}
-	return ln.Close()
+	return nil
 }
 
 // and prints the unchanged value when the daemon declines the change, so a nil
@@ -804,11 +859,20 @@ func chooseInstallRoute(opName string, daemonAvailable bool) installRoute {
 }
 
 func (p *installPipeline) runStandard(ctx context.Context, stream *sseStream, opName string, app core.AppInfo, params []platform.WizardParam, refreshFn func(context.Context) error) {
+	route := routeDaemonUpgrade
 	// Guard first: refuse before downloading, so an affected system never
 	// reaches the uninstall-then-failed-reinstall path.
 	if opName == "update" {
 		if err := p.requireSafeUpgrade(); err != nil {
 			_ = stream.sendError(err.Error())
+			return
+		}
+	} else {
+		route = chooseInstallRoute(opName, p.ac.DaemonInstallAvailable())
+		// On builds with package confirmation, install-local has no way to
+		// surface the daemon's signature decision before trying to install.
+		if route == routeInstallLocal && core.CompareVersions(p.ac.UpgradeCapability().PlatformVersion, "1.2.1202") >= 0 {
+			_ = stream.sendError("暂时无法检查安装包是否需要签名确认。请稍后重试，或在飞牛系统应用中心手动安装。")
 			return
 		}
 	}
@@ -874,7 +938,7 @@ func (p *installPipeline) runStandard(ctx context.Context, stream *sseStream, op
 	// different routes, and letting the update probe decide this would reroute
 	// installs onto install-local because of a change that never touched installs.
 	var installStep func() error
-	switch chooseInstallRoute(opName, p.ac.DaemonInstallAvailable()) {
+	switch route {
 	case routeDaemonUpgrade:
 		installStep = func() error { return p.upgradeFpk(ctx, fpkPath) }
 	case routeDaemonInstall:
@@ -884,7 +948,7 @@ func (p *installPipeline) runStandard(ctx context.Context, stream *sseStream, op
 	}
 
 	if err := runWithVirtualProgress(ctx, stream, "installing", "正在安装...", installStep); err != nil {
-		_ = stream.sendError(err.Error())
+		_ = stream.sendOperationError(err)
 		return
 	}
 
@@ -952,6 +1016,16 @@ func (p *installPipeline) runSelfUpdate(ctx context.Context, stream *sseStream, 
 		return
 	}
 
+	wizard, err := p.readStagedWizard(ctx, fpkPath)
+	if err != nil {
+		_ = stream.sendOperationError(err)
+		return
+	}
+	if wizard != nil && wizard.RequiresPackageConfirmation {
+		_ = stream.sendOperationError(platform.ErrPackageConfirmationRequired)
+		return
+	}
+
 	// Announce BEFORE submitting: the daemon kills this process partway through
 	// the upgrade, so this is the last thing the client is guaranteed to see.
 	// The frontend's pollForRestart takes over from here.
@@ -982,7 +1056,7 @@ func (p *installPipeline) runSelfUpdate(ctx context.Context, stream *sseStream, 
 		return p.ac.UpgradeFpk(ctx, fpkPath, nil)
 	}); err != nil {
 		log.Printf("runSelfUpdate: daemon upgrade failed: %v", err)
-		_ = stream.sendError(fmt.Sprintf("商店更新失败: %v", err))
+		_ = stream.sendOperationError(fmt.Errorf("商店更新失败: %w", err))
 		return
 	}
 	// Reaching here means the daemon completed without killing us — uncommon but
@@ -1039,7 +1113,10 @@ func (p *installPipeline) fetchWizard(ctx context.Context, app core.AppInfo) (*p
 		return nil, err
 	}
 	defer os.Remove(fpkPath)
+	return p.readStagedWizard(ctx, fpkPath)
+}
 
+func (p *installPipeline) readStagedWizard(ctx context.Context, fpkPath string) (*platform.AppWizard, error) {
 	// Staging drives the daemon exactly as an install does, so it takes the same
 	// lock. Without this a wizard preview can stage concurrently with a live
 	// install or upgrade, even though the rest of the pipeline is written on the
