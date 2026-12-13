@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"fnos-store/internal/config"
@@ -296,7 +297,8 @@ func wizardHostPort(params []platform.WizardParam) int {
 // reinstall can clear (conversun/fnos-apps#295). NAT-only published ports
 // hold no socket and pass the probe — best effort, not a guarantee.
 func (p *installPipeline) precheckServicePort(app core.AppInfo, params []platform.WizardParam) error {
-	port := wizardHostPort(params)
+	wizardPort := wizardHostPort(params)
+	port := wizardPort
 	if port == 0 {
 		port = app.ServicePort
 	}
@@ -304,8 +306,14 @@ func (p *installPipeline) precheckServicePort(app core.AppInfo, params []platfor
 		return nil
 	}
 	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
-	if err != nil {
+	if errors.Is(err, syscall.EADDRINUSE) {
+		if wizardPort == 0 {
+			return fmt.Errorf("端口 %d 已被占用，已中止安装。请确认占用该端口的服务或容器，释放端口后重试", port)
+		}
 		return fmt.Errorf("端口 %d 已被占用，已中止安装以免系统残留半安装状态。请先释放该端口，或在安装向导中改用其他端口后重试", port)
+	}
+	if err != nil {
+		return fmt.Errorf("无法检查端口 %d，已中止安装: %w", port, err)
 	}
 	return ln.Close()
 }

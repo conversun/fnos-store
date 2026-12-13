@@ -3,8 +3,10 @@
 package platform
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -54,6 +56,45 @@ func TestWaitTaskUnknownTaskIsIndeterminate(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "状态 5") {
 		t.Errorf("err = %q still reports the raw status instead of an actionable message", err)
+	}
+	for _, want := range []string{`任务 ID "task-1"`, "状态码 5", "未收到运行状态"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %q, want %q", err, want)
+		}
+	}
+}
+
+func TestWaitTaskUnknownTaskLogsSafeDiagnostics(t *testing.T) {
+	waitFakeDaemon(t, []string{
+		`{"code":0,"data":{"status":1,"progress":0,"message":"private-wizard-value"}}`,
+		`{"code":0,"data":{"status":5,"outputText":"private-daemon-output"}}`,
+	})
+	privatePath := filepath.Join(t.TempDir(), "missing-cli")
+	a := &LinuxAppCenter{CLIPath: privatePath}
+
+	var logs bytes.Buffer
+	previousLogOutput := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previousLogOutput) })
+
+	err := a.waitTask(context.Background(), "task-1", "安装", a.verifyAppRegistered("jellyfin"))
+	if !errors.Is(err, ErrTaskOutcomeUnknown) {
+		t.Fatalf("err = %v, want ErrTaskOutcomeUnknown", err)
+	}
+	if !strings.Contains(err.Error(), "无法查询已装列表") {
+		t.Errorf("err = %q, want installed list lookup result", err)
+	}
+	for _, output := range []string{err.Error(), logs.String()} {
+		for _, want := range []string{`任务 ID "task-1"`, "状态码 5", "最近一次运行进度 0"} {
+			if !strings.Contains(output, want) {
+				t.Errorf("output = %q, want %q", output, want)
+			}
+		}
+		for _, unwanted := range []string{"private-wizard-value", "private-daemon-output", privatePath} {
+			if strings.Contains(output, unwanted) {
+				t.Errorf("output = %q, exposed %q", output, unwanted)
+			}
+		}
 	}
 }
 

@@ -377,10 +377,10 @@ func (a *LinuxAppCenter) submitUninstall(ctx context.Context, appname string) (s
 }
 
 type taskStatus struct {
-	Status     int     `json:"status"`
-	Message    string  `json:"message"`
-	Progress   float64 `json:"progress"`
-	OutputText string  `json:"outputText"`
+	Status     int      `json:"status"`
+	Message    string   `json:"message"`
+	Progress   *float64 `json:"progress"`
+	OutputText string   `json:"outputText"`
 }
 
 // ErrTaskOutcomeUnknown marks a daemon task whose result could not be
@@ -422,7 +422,7 @@ func (a *LinuxAppCenter) verifyAppRegistered(appname string) taskVerifier {
 	return func() (bool, string) {
 		apps, err := a.List()
 		if err != nil {
-			return false, "无法查询已装列表（" + err.Error() + "）"
+			return false, "无法查询已装列表"
 		}
 		for _, app := range apps {
 			if app.AppName == appname {
@@ -441,7 +441,7 @@ func (a *LinuxAppCenter) verifyAppAtVersion(appname, version string) taskVerifie
 	return func() (bool, string) {
 		apps, err := a.List()
 		if err != nil {
-			return false, "无法查询已装列表（" + err.Error() + "）"
+			return false, "无法查询已装列表"
 		}
 		want := TrimRevisionSuffix(version)
 		for _, app := range apps {
@@ -462,7 +462,7 @@ func (a *LinuxAppCenter) verifyAppAbsent(appname string) taskVerifier {
 	return func() (bool, string) {
 		apps, err := a.List()
 		if err != nil {
-			return false, "无法查询已装列表（" + err.Error() + "）"
+			return false, "无法查询已装列表"
 		}
 		for _, app := range apps {
 			if app.AppName == appname {
@@ -491,6 +491,8 @@ func (a *LinuxAppCenter) waitTask(ctx context.Context, taskID, what string, veri
 	}
 	deadline := time.Now().Add(15 * time.Minute)
 	var outageStart time.Time
+	var sawRunning bool
+	var lastRunningProgress *float64
 	for time.Now().Before(deadline) {
 		var st taskStatus
 		err := daemonCall(ctx, routeCommonStatus, map[string]any{"taskId": taskID}, &st)
@@ -519,21 +521,37 @@ func (a *LinuxAppCenter) waitTask(ctx context.Context, taskID, what string, veri
 		case daemonStatusSuccess:
 			return nil
 		case daemonStatusRunning:
+			sawRunning = true
+			lastRunningProgress = st.Progress
 		case daemonStatusUnknownTask:
 			// The daemon has no record of this task. Reaped after completing, or
 			// lost to a restart — indistinguishable from the poll alone. The
 			// installed list is the daemon's authoritative final state, so when a
 			// postcondition is available it settles the question with evidence
 			// instead of an unconditional "结果未知" (issue #301).
+			var evidence string
 			if verify != nil {
-				ok, evidence := verify()
+				var ok bool
+				ok, evidence = verify()
 				if ok {
 					log.Printf("waitTask: %s task %s unknown to daemon; final state confirms completion: %s", what, taskID, evidence)
 					return nil
 				}
-				return fmt.Errorf("%w: app center 已不再持有该%s任务（已核对当前状态：%s）", ErrTaskOutcomeUnknown, what, evidence)
 			}
-			return fmt.Errorf("%w: app center 已不再持有该%s任务", ErrTaskOutcomeUnknown, what)
+			detail := fmt.Sprintf("任务 ID %q，最近轮询状态码 %d", taskID, st.Status)
+			switch {
+			case lastRunningProgress != nil:
+				detail += fmt.Sprintf("，最近一次运行进度 %g", *lastRunningProgress)
+			case sawRunning:
+				detail += "，曾收到运行状态但未提供进度"
+			default:
+				detail += "，未收到运行状态"
+			}
+			log.Printf("waitTask: %s任务结果无法确认（%s）", what, detail)
+			if evidence != "" {
+				detail += "，已装列表核对结果：" + evidence
+			}
+			return fmt.Errorf("%w: app center 已不再持有该%s任务（%s）", ErrTaskOutcomeUnknown, what, detail)
 		default:
 			detail := st.Message
 			if detail == "" {

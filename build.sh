@@ -40,10 +40,10 @@ fi
 
 # ── Step 2: Build Go binaries ───────────────────────────────────────────────
 info "构建 Go 二进制文件 (x86)..."
-GOOS=linux GOARCH=amd64 go build -o "$BUILD_DIR/store-server-x86" ./cmd/server/
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOAMD64=v1 go build -o "$BUILD_DIR/store-server-x86" ./cmd/server/
 
 info "构建 Go 二进制文件 (arm)..."
-GOOS=linux GOARCH=arm64 go build -o "$BUILD_DIR/store-server-arm" ./cmd/server/
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o "$BUILD_DIR/store-server-arm" ./cmd/server/
 
 info "Go 构建完成"
 

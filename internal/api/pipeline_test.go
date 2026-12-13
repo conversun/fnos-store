@@ -515,6 +515,9 @@ func TestPrecheckServicePort(t *testing.T) {
 		if !strings.Contains(err.Error(), fmt.Sprintf("%d", busy)) {
 			t.Errorf("error %q does not name the busy port", err.Error())
 		}
+		if strings.Contains(err.Error(), "安装向导") {
+			t.Errorf("error %q suggests a wizard for a catalog-only port", err.Error())
+		}
 	})
 
 	t.Run("wizard answer outranks the catalog default", func(t *testing.T) {
@@ -534,8 +537,8 @@ func TestPrecheckServicePort(t *testing.T) {
 
 		app := core.AppInfo{AppName: "paperless-ngx", ServicePort: freePort}
 		params := []platform.WizardParam{{Key: "wizard_port", Value: fmt.Sprintf("%d", busy)}}
-		if err := p.precheckServicePort(app, params); err == nil {
-			t.Fatalf("expected error for busy wizard port %d, got nil", busy)
+		if err := p.precheckServicePort(app, params); err == nil || !strings.Contains(err.Error(), "安装向导") {
+			t.Fatalf("expected wizard guidance for busy wizard port %d, got %v", busy, err)
 		}
 	})
 

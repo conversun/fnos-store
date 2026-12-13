@@ -8,11 +8,11 @@ dev:
 
 build-linux-x86:
 	@mkdir -p $(BUILD_DIR)
-	GOOS=linux GOARCH=amd64 go build -o $(BUILD_DIR)/$(BINARY_NAME)-linux-amd64 ./cmd/server/
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOAMD64=v1 go build -o $(BUILD_DIR)/$(BINARY_NAME)-linux-amd64 ./cmd/server/
 
 build-linux-arm:
 	@mkdir -p $(BUILD_DIR)
-	GOOS=linux GOARCH=arm64 go build -o $(BUILD_DIR)/$(BINARY_NAME)-linux-arm64 ./cmd/server/
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o $(BUILD_DIR)/$(BINARY_NAME)-linux-arm64 ./cmd/server/
 
 build-frontend:
 	cd frontend && npm run build && cp -r dist/ ../web/
