@@ -12,12 +12,21 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 )
 
 func TestPackageConfirmationPreflight(t *testing.T) {
+	type preflightCase struct {
+		name, wizardFields, infoFields string
+		wizardVolume                   int
+		requiresConfirmation           bool
+		wantBlock                      string
+		root                           bool
+		noSelectedVolume               bool
+	}
 	for _, operation := range []struct {
 		name, infoRoute, taskRoute, versionKey string
 		installed                              bool
@@ -25,21 +34,92 @@ func TestPackageConfirmationPreflight(t *testing.T) {
 		{"install", routeInstallInfo, routeInstallTask, "version", false},
 		{"upgrade", routeUpdateInfo, routeUpdateTask, "updateVersion", true},
 	} {
-		for _, tc := range []struct {
-			name, verificationJSON string
-			requiresConfirmation   bool
-		}{
-			{"required", `,"packageVerification":{"requiresConfirmation":true}`, true},
-			{"allowed", `,"packageVerification":{"requiresConfirmation":false}`, false},
-			{"legacy", "", false},
-		} {
+		regularWizardFields := `,"installType":"volume","installedVolumeID":2`
+		if operation.installed {
+			regularWizardFields += `,"installedType":"volume"`
+		}
+		cases := []preflightCase{
+			{
+				name: "required", wizardFields: `,"installedVolumeID":2`, wizardVolume: 2,
+				infoFields: `,"packageVerification":{"requiresConfirmation":true}`,
+				wantBlock:  "请在系统应用中心手动确认安装包签名", requiresConfirmation: true,
+			},
+			{
+				name: "unsigned", wizardFields: `,"installedVolumeID":2`, wizardVolume: 2,
+				infoFields: `,"packageVerification":{"status":"unsigned","reason":"signature_missing","requiresConfirmation":true,"fingerprint":"never-show-fingerprint"}`,
+				wantBlock:  "安装包未签名", requiresConfirmation: true,
+			},
+			{
+				name: "incompatible", wizardFields: `,"installedVolumeID":2`, wizardVolume: 2,
+				infoFields: `,"constraint":{"isSystemVersionMatch":false,"osMinVersion":"1.2.1203","osMaxVersion":"1.3.0"},"packageVerification":{"status":"unsigned","requiresConfirmation":true}`,
+				wantBlock:  "当前 fnOS 版本与此安装包不兼容（支持 1.2.1203 至 1.3.0）",
+			},
+			{
+				name: "missing-dep", wizardFields: `,"installedVolumeID":2`, wizardVolume: 2,
+				infoFields: `,"constraint":{"isSystemVersionMatch":true,"dependencyApps":[{"appName":"nodejs_v22","isInstalled":false,"isMatch":false,"canInstall":true}]},"relation":{"dependencyApps":[{"name":"Node.js v22","appName":"nodejs_v22","isInstalled":false}]},"packageVerification":{"requiresConfirmation":true}`,
+				wantBlock:  "nodejs_v22（缺少应用）",
+			},
+			{
+				name: "dep-version", wizardFields: `,"installedVolumeID":2`, wizardVolume: 2,
+				infoFields: `,"constraint":{"dependencyApps":[{"appName":"nodejs_v22","isInstalled":true,"isMatch":false}]}`,
+				wantBlock:  "nodejs_v22（版本不兼容）",
+			},
+			{
+				name: "matched-dep", wizardFields: `,"installedVolumeID":2`, wizardVolume: 2,
+				infoFields: `,"constraint":{"dependencyApps":[{"appName":"nodejs_v22","isInstalled":true,"isMatch":true}]}`,
+			},
+			{
+				name: "reverse-dep", wizardFields: `,"installedVolumeID":2`, wizardVolume: 2,
+				infoFields: `,"constraint":{"dependencyApps":[{"appName":"nodejs_v22"}],"dependentApps":{"isDependency":true}},"relation":{"dependencyApps":[{"appName":"nodejs_v22","isInstalled":false}]}`,
+			},
+			{
+				name: "regular", wizardFields: regularWizardFields, wizardVolume: 2,
+				infoFields: `,"constraint":{"isSystemVersionMatch":true},"packageVerification":{"status":"verified","requiresConfirmation":false}`,
+			},
+			{name: "legacy", wizardFields: `,"installedVolumeID":2`, wizardVolume: 2},
+			{
+				name: "unknown-type", wizardFields: `,"installType":"other","installedVolumeID":2`, wizardVolume: 2,
+				wantBlock: "安装类型不受支持",
+			},
+		}
+		if operation.installed {
+			cases = append(cases,
+				preflightCase{name: "root", wizardFields: `,"installType":"root","installedType":"root","installedVolumeID":2`, wizardVolume: 2, root: true},
+				preflightCase{name: "root-zero", wizardFields: `,"installType":"root","installedType":"root","installedVolumeID":0`, wantBlock: "当前的数据存储卷"},
+				preflightCase{name: "root-missing", wizardFields: `,"installType":"root","installedType":"root"`, wantBlock: "当前的数据存储卷"},
+				preflightCase{name: "volume-zero", wizardFields: `,"installType":"volume","installedType":"volume","installedVolumeID":0`, wantBlock: "当前的数据存储卷"},
+				preflightCase{
+					name: "unknown-to-root", wizardFields: `,"installType":"root","installedVolumeID":2`, wizardVolume: 2,
+					wantBlock: "当前的安装类型，已中止升级",
+				},
+				preflightCase{
+					name: "unknown-to-volume", wizardFields: `,"installType":"volume","installedVolumeID":2`, wizardVolume: 2,
+					wantBlock: "当前的安装类型，已中止升级",
+				},
+				preflightCase{
+					name: "root-to-volume", wizardFields: `,"installType":"volume","installedType":"root","installedVolumeID":2`, wizardVolume: 2,
+					wantBlock: "更新需要在系统目录和存储卷之间迁移",
+				},
+				preflightCase{
+					name: "volume-to-root", wizardFields: `,"installType":"root","installedType":"volume","installedVolumeID":2`, wizardVolume: 2,
+					wantBlock: "更新需要在系统目录和存储卷之间迁移",
+				},
+			)
+		} else {
+			cases = append(cases,
+				preflightCase{name: "root", wizardFields: `,"installType":"root","installedType":"","installedVolumeID":0`, root: true},
+				preflightCase{name: "no-selected-volume", wizardFields: `,"installType":"root","installedVolumeID":0`, noSelectedVolume: true},
+			)
+		}
+		for _, tc := range cases {
 			t.Run(operation.name+"/"+tc.name, func(t *testing.T) {
+				const appName = "fnos-store-preflight-test-example"
 				root := t.TempDir()
-				stagedPath := filepath.Join(root, "appcenter-downloads", "example-1.2.3-tpk")
+				stagedPath := filepath.Join(root, "appcenter-downloads", appName+"-1.2.3-tpk")
 				cliMarker := filepath.Join(root, "cli-called")
 				a := &LinuxAppCenter{CLIPath: writeFakeCLI(t, cliMarker)}
 				wantInfoBody := map[string]string{
-					"appName":            "example",
+					"appName":            appName,
 					operation.versionKey: "1.2.3",
 					"packageType":        "app",
 					"language":           "zh-CN",
@@ -63,14 +143,34 @@ func TestPackageConfirmationPreflight(t *testing.T) {
 						}
 						fmt.Fprint(w, `{"code":0,"data":{"downloadTaskId":"download-1"}}`)
 					case routeDownloadStatus:
-						fmt.Fprintf(w, `{"code":0,"data":{"status":2,"appName":"example","version":"1.2.3","packageType":"app","installed":%t,"path":%q}}`, operation.installed, stagedPath)
+						fmt.Fprintf(w, `{"code":0,"data":{"status":2,"appName":%q,"version":"1.2.3","packageType":"app","installed":%t,"path":%q}}`, appName, operation.installed, stagedPath)
 					case operation.infoRoute:
 						var body map[string]string
 						if err := json.NewDecoder(r.Body).Decode(&body); err != nil || !maps.Equal(body, wantInfoBody) {
 							t.Errorf("info body = %v, error = %v, want %v", body, err, wantInfoBody)
 						}
-						fmt.Fprintf(w, `{"code":0,"data":{"wizardInfo":{"hasWizard":true,"installedVolumeID":2}%s}}`, tc.verificationJSON)
+						fmt.Fprintf(w, `{"code":0,"data":{"wizardInfo":{"hasWizard":true,"wizardContent":[{"name":"example"}]%s}%s}}`, tc.wizardFields, tc.infoFields)
 					case operation.taskRoute:
+						var body struct {
+							SystemParameters map[string]any `json:"systemParameters"`
+						}
+						dataVolume := float64(1)
+						if operation.installed {
+							dataVolume = 2
+						}
+						installVolume := dataVolume
+						if tc.root {
+							installVolume = 0
+						}
+						want := map[string]any{
+							"agreedToProtocol": true,
+							"installVolumeID":  installVolume,
+							"dataVolumeId":     dataVolume,
+							"immediateStart":   false,
+						}
+						if err := json.NewDecoder(r.Body).Decode(&body); err != nil || !maps.Equal(body.SystemParameters, want) {
+							t.Errorf("systemParameters = %v, error = %v, want %v", body.SystemParameters, err, want)
+						}
 						fmt.Fprint(w, `{"code":0,"data":{"taskId":"task-1"}}`)
 					case routeCommonStatus:
 						fmt.Fprint(w, `{"code":0,"data":{"status":2}}`)
@@ -87,9 +187,11 @@ func TestPackageConfirmationPreflight(t *testing.T) {
 				if err != nil {
 					t.Fatalf("FetchWizard: %v", err)
 				}
-				if wizard.RequiresPackageConfirmation != tc.requiresConfirmation || !wizard.HasWizard || wizard.InstallVolumeID != 2 {
-					t.Errorf("FetchWizard = %+v, want requires confirmation=%t, has wizard=true, volume=2", wizard, tc.requiresConfirmation)
+				wantWizard := tc.wantBlock == "" || tc.requiresConfirmation
+				if wizard.RequiresPackageConfirmation != tc.requiresConfirmation || wizard.HasWizard != wantWizard || wizard.InstallVolumeID != tc.wizardVolume {
+					t.Errorf("FetchWizard = %+v, want requires confirmation=%t, has wizard=%t, volume=%d", wizard, tc.requiresConfirmation, wantWizard, tc.wizardVolume)
 				}
+				checkPreflightError(t, wizard.PreflightError(), tc.wantBlock, tc.requiresConfirmation)
 				encoded, err := json.Marshal(wizard)
 				if err != nil {
 					t.Fatal(err)
@@ -105,6 +207,12 @@ func TestPackageConfirmationPreflight(t *testing.T) {
 				if got := string(fields["requires_package_confirmation"]); got != wantConfirmationJSON {
 					t.Errorf("serialized confirmation = %q, want %q", got, wantConfirmationJSON)
 				}
+				if got := len(fields["content"]) > 0; got != wantWizard {
+					t.Errorf("wizard JSON %s, want form content=%t", encoded, wantWizard)
+				}
+				if strings.Contains(string(encoded), "never-show-fingerprint") {
+					t.Errorf("wizard JSON exposed a signing fingerprint: %s", encoded)
+				}
 				if _, err := os.Stat(stagedPath); !errors.Is(err, os.ErrNotExist) {
 					t.Errorf("staged package after FetchWizard: stat error = %v, want missing", err)
 				}
@@ -112,21 +220,26 @@ func TestPackageConfirmationPreflight(t *testing.T) {
 				if operation.installed {
 					err = a.UpgradeFpk(ctx, fpkPath, nil)
 				} else {
-					err = a.InstallFpkWithWizard(ctx, fpkPath, 1, nil)
-				}
-				if tc.requiresConfirmation {
-					if !errors.Is(err, ErrPackageConfirmationRequired) {
-						t.Errorf("%s = %v, want ErrPackageConfirmationRequired", operation.name, err)
+					selectedVolume := 1
+					if tc.noSelectedVolume {
+						selectedVolume = 0
 					}
-				} else if err != nil {
-					t.Errorf("%s = %v, want success", operation.name, err)
+					err = a.InstallFpkWithWizard(ctx, fpkPath, selectedVolume, nil)
 				}
+				wantBlock := tc.wantBlock
+				if tc.noSelectedVolume {
+					wantBlock = "未指定数据存储卷"
+				}
+				checkPreflightError(t, err, wantBlock, tc.requiresConfirmation)
 
 				wantRoutes := []string{
 					routeDownloadTask, routeDownloadStatus, operation.infoRoute,
-					routeDownloadTask, routeDownloadStatus, operation.infoRoute,
+					routeDownloadTask, routeDownloadStatus,
 				}
-				if !tc.requiresConfirmation {
+				if !tc.noSelectedVolume {
+					wantRoutes = append(wantRoutes, operation.infoRoute)
+				}
+				if wantBlock == "" {
 					wantRoutes = append(wantRoutes, operation.taskRoute, routeCommonStatus)
 				}
 				mu.Lock()
@@ -142,5 +255,24 @@ func TestPackageConfirmationPreflight(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func checkPreflightError(t *testing.T, err error, want string, confirmation bool) {
+	t.Helper()
+	if want == "" {
+		if err != nil {
+			t.Errorf("preflight error = %v, want success", err)
+		}
+		return
+	}
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("preflight error = %v, want %q", err, want)
+	}
+	if errors.Is(err, ErrPackageConfirmationRequired) != confirmation {
+		t.Errorf("preflight error = %v, want confirmation=%t", err, confirmation)
+	}
+	if err != nil && strings.Contains(err.Error(), "never-show-fingerprint") {
+		t.Errorf("preflight error exposed a signing fingerprint: %v", err)
 	}
 }

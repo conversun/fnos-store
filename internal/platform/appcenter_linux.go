@@ -274,6 +274,22 @@ func (a *LinuxAppCenter) AppInstallVolume(appname string) (int, bool, error) {
 	return idx, found, nil
 }
 
+// installedAppType uses only the payload target. Data and metadata links can
+// point to a mounted volume for either installation type.
+func installedAppType(appDir, rootAppsDir string, volumes []VolumeInfo) string {
+	target, err := filepath.EvalSymlinks(filepath.Join(appDir, "target"))
+	if err != nil {
+		return ""
+	}
+	if target == filepath.Join(rootAppsDir, filepath.Base(appDir)) {
+		return "root"
+	}
+	if index, found := volumeIndexForPath(target, volumes); found && index > 0 {
+		return "volume"
+	}
+	return ""
+}
+
 // appInstallVolume probes the app's symlinks in order: target
 // (-> /volN/@appcenter/<app>), var (-> /volN/@appdata/<app>), then meta
 // (-> /volN/@appmeta/<app>), and returns the volume of the first that

@@ -82,7 +82,22 @@ type AppWizard struct {
 	// InstallVolumeID is the volume the daemon picked; 0 for a fresh install
 	// where the caller chooses.
 	InstallVolumeID int `json:"install_volume_id,omitempty"`
-	// RequiresPackageConfirmation reports whether the system App Center
-	// requires manual confirmation of the package signature.
+	// RequiresPackageConfirmation prompts for manual signature confirmation
+	// in the system App Center when there is no higher-priority blocker.
 	RequiresPackageConfirmation bool `json:"requires_package_confirmation,omitempty"`
+	preflightErr                error
+}
+
+// PreflightError returns a blocker from the daemon's read-only package check.
+func (w *AppWizard) PreflightError() error {
+	if w == nil {
+		return nil
+	}
+	if w.preflightErr != nil {
+		return w.preflightErr
+	}
+	if w.RequiresPackageConfirmation {
+		return ErrPackageConfirmationRequired
+	}
+	return nil
 }

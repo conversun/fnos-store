@@ -14,6 +14,7 @@ import (
 	"net/http/httptrace"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -284,17 +285,31 @@ type wizardInfo struct {
 	Name              string          `json:"name"`
 	InstallType       string          `json:"installType"`
 	InstalledType     string          `json:"installedType"`
-	InstalledVolumeID int             `json:"installedVolumeID"`
+	InstalledVolumeID *int            `json:"installedVolumeID"`
 	HasWizard         bool            `json:"hasWizard"`
 	WizardContent     json.RawMessage `json:"wizardContent"`
 	Docker            bool            `json:"docker"`
 }
 
+type packageDependency struct {
+	AppName     string `json:"appName"`
+	IsInstalled *bool  `json:"isInstalled"`
+	IsMatch     *bool  `json:"isMatch"`
+}
+
 type infoResponse struct {
 	WizardInfo wizardInfo `json:"wizardInfo"`
+	Constraint struct {
+		SystemVersionMatch *bool               `json:"isSystemVersionMatch"`
+		OSMinVersion       string              `json:"osMinVersion"`
+		OSMaxVersion       string              `json:"osMaxVersion"`
+		DependencyApps     []packageDependency `json:"dependencyApps"`
+	} `json:"constraint"`
 	// Observed on fnOS 1.2.1202. Older daemons omit packageVerification.
 	PackageVerification struct {
-		RequiresConfirmation bool `json:"requiresConfirmation"`
+		RequiresConfirmation bool   `json:"requiresConfirmation"`
+		Status               string `json:"status"`
+		Reason               string `json:"reason"`
 	} `json:"packageVerification"`
 }
 
@@ -312,6 +327,136 @@ func stagedPackageInfo(ctx context.Context, staged *StagedPackage) (infoResponse
 		"language":    "zh-CN",
 	}, &info)
 	return info, err
+}
+
+func (info infoResponse) preflightError() error {
+	if constraint := info.Constraint; constraint.SystemVersionMatch != nil && !*constraint.SystemVersionMatch {
+		message := "当前 fnOS 版本与此安装包不兼容"
+		switch min, max := constraint.OSMinVersion, constraint.OSMaxVersion; {
+		case min != "" && max != "":
+			message += fmt.Sprintf("（支持 %s 至 %s）", min, max)
+		case min != "":
+			message += fmt.Sprintf("（最低要求 %s）", min)
+		case max != "":
+			message += fmt.Sprintf("（最高支持 %s）", max)
+		}
+		return errors.New(message + "。请选择与当前系统兼容的安装包，或更新 fnOS 后重试")
+	}
+
+	if err := dependencyPreflightError(info.Constraint.DependencyApps); err != nil {
+		return err
+	}
+	if verification := info.PackageVerification; verification.RequiresConfirmation {
+		if verification.Status == "unsigned" || verification.Reason == "signature_missing" {
+			return fmt.Errorf("安装包未签名：%w", ErrPackageConfirmationRequired)
+		}
+		return ErrPackageConfirmationRequired
+	}
+	return nil
+}
+
+var dependencyAppNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
+
+func dependencyPreflightError(dependencies []packageDependency) error {
+	const maxDetails = 3
+	var details []string
+	blocked := 0
+	for _, dep := range dependencies {
+		var reason string
+		switch {
+		case dep.IsInstalled != nil && !*dep.IsInstalled:
+			reason = "缺少应用"
+		case dep.IsMatch != nil && !*dep.IsMatch:
+			reason = "版本不兼容"
+		default:
+			continue
+		}
+		blocked++
+		if len(details) < maxDetails && dependencyAppNamePattern.MatchString(dep.AppName) {
+			details = append(details, dep.AppName+"（"+reason+"）")
+		}
+	}
+	if blocked == 0 {
+		return nil
+	}
+
+	message := "安装包的应用依赖未满足"
+	if len(details) > 0 {
+		message += "：" + strings.Join(details, "、")
+		if blocked > len(details) {
+			message += fmt.Sprintf("，另有 %d 项", blocked-len(details))
+		}
+	}
+	return errors.New(message + "。请在系统应用中心安装缺少的依赖，或将依赖更新到兼容版本后重试")
+}
+
+func (a *LinuxAppCenter) packageInstallType(w wizardInfo, appname string, installed bool) (string, error) {
+	switch w.InstallType {
+	case "", "root", "volume":
+	default:
+		return "", fmt.Errorf("%s 的安装类型不受支持。请在系统应用中心检查安装包", appname)
+	}
+	if !installed {
+		return w.InstallType, nil
+	}
+	installedType := w.InstalledType
+	if installedType == "" {
+		if w.InstallType == "" {
+			return "", nil
+		}
+		volumes, err := a.ListVolumes()
+		if err == nil {
+			installedType = installedAppType(filepath.Join("/var/apps", appname), "/usr/local/apps/@appcenter", volumes)
+		}
+		if installedType == "" {
+			return "", fmt.Errorf("无法确定 %s 当前的安装类型，已中止升级以保护现有数据。请在系统应用中心检查更新", appname)
+		}
+	}
+	switch installedType {
+	case "root", "volume":
+	default:
+		return "", fmt.Errorf("%s 当前的安装类型不受支持。请在系统应用中心检查更新", appname)
+	}
+	if w.InstallType != "" && installedType != w.InstallType {
+		return "", fmt.Errorf("%s 的更新需要在系统目录和存储卷之间迁移。请在系统应用中心检查更新，以保护现有数据", appname)
+	}
+	return installedType, nil
+}
+
+// packagePreflight validates the staged package and resolves the data volume
+// that an update must preserve. The caller supplies the volume for a fresh install.
+func (a *LinuxAppCenter) packagePreflight(staged *StagedPackage, info infoResponse) (installType string, dataVolume int, err error) {
+	if err := info.preflightError(); err != nil {
+		return "", 0, err
+	}
+	w := info.WizardInfo
+	installType, err = a.packageInstallType(w, staged.AppName, staged.Installed)
+	if err != nil || !staged.Installed {
+		return installType, 0, err
+	}
+
+	// A positive ID on an installed root app is its data-volume association.
+	// An explicit zero means the daemon reported the system volume, so recover
+	// the data association from the existing app's on-disk layout.
+	if w.InstalledVolumeID != nil {
+		switch id := *w.InstalledVolumeID; {
+		case id > 0:
+			return installType, id, nil
+		case id == 0 && installType == "root":
+			volume, found, err := a.AppInstallVolume(staged.AppName)
+			if err == nil && found && volume > 0 {
+				return installType, volume, nil
+			}
+		}
+	}
+	return "", 0, fmt.Errorf("无法确定 %s 当前的数据存储卷，已中止升级以保护现有数据。请检查原存储卷是否已挂载，或在系统应用中心检查更新", staged.AppName)
+}
+
+func installVolumeID(installType string, dataVolume int) int {
+	if installType == "root" {
+		return 0
+	}
+	return dataVolume
 }
 
 // UpgradeFpk upgrades an ALREADY-INSTALLED app in place, preserving its data.
@@ -334,17 +479,10 @@ func (a *LinuxAppCenter) UpgradeFpk(ctx context.Context, fpkPath string, params 
 		removeStagedPackage(staged.Path)
 		return fmt.Errorf("升级前检查失败: %w", err)
 	}
-	if info.PackageVerification.RequiresConfirmation {
+	installType, dataVolume, err := a.packagePreflight(staged, info)
+	if err != nil {
 		removeStagedPackage(staged.Path)
-		return ErrPackageConfirmationRequired
-	}
-
-	// Pin to the volume the app already occupies. The daemon reports it, so we
-	// never have to consult the broken `appcenter-cli default-volume` getter.
-	volume := info.WizardInfo.InstalledVolumeID
-	if volume <= 0 {
-		removeStagedPackage(staged.Path)
-		return fmt.Errorf("无法确定 %s 当前所在的存储卷，已中止升级以保护现有数据", staged.AppName)
+		return err
 	}
 
 	if params == nil {
@@ -359,8 +497,8 @@ func (a *LinuxAppCenter) UpgradeFpk(ctx context.Context, fpkPath string, params 
 		"packageType":   staged.PackageType,
 		"systemParameters": map[string]any{
 			"agreedToProtocol": true,
-			"installVolumeID":  volume,
-			"dataVolumeId":     volume,
+			"installVolumeID":  installVolumeID(installType, dataVolume),
+			"dataVolumeId":     dataVolume,
 			"immediateStart":   false,
 		},
 		"customParameters": params,
@@ -684,13 +822,26 @@ func (a *LinuxAppCenter) FetchWizard(ctx context.Context, fpkPath string) (*AppW
 		return nil, fmt.Errorf("读取安装向导失败: %w", err)
 	}
 	w := info.WizardInfo
+	volume := 0
+	if w.InstalledVolumeID != nil {
+		volume = *w.InstalledVolumeID
+	}
+	_, _, preflightErr := a.packagePreflight(staged, info)
+	requiresConfirmation := errors.Is(preflightErr, ErrPackageConfirmationRequired)
+	if preflightErr != nil && !requiresConfirmation {
+		// Let the install flow surface the blocker over SSE instead of opening
+		// the wizard or sending the user to confirm a signature first.
+		w.HasWizard = false
+		w.WizardContent = nil
+	}
 	return &AppWizard{
 		AppName:                     staged.AppName,
 		Version:                     staged.Version,
 		HasWizard:                   w.HasWizard,
 		Content:                     w.WizardContent,
-		InstallVolumeID:             w.InstalledVolumeID,
-		RequiresPackageConfirmation: info.PackageVerification.RequiresConfirmation,
+		InstallVolumeID:             volume,
+		RequiresPackageConfirmation: requiresConfirmation,
+		preflightErr:                preflightErr,
 	}, nil
 }
 
@@ -701,7 +852,7 @@ func (a *LinuxAppCenter) FetchWizard(ctx context.Context, fpkPath string) (*AppW
 // Center's: apps that need a token, password or path can ask for it instead of
 // silently starting up misconfigured. The daemon enforces the app's own
 // required-field rules and answers 19000 naming any field left empty.
-func (a *LinuxAppCenter) InstallFpkWithWizard(ctx context.Context, fpkPath string, volume int, params []WizardParam) error {
+func (a *LinuxAppCenter) InstallFpkWithWizard(ctx context.Context, fpkPath string, dataVolume int, params []WizardParam) error {
 	staged, err := a.StageFpk(ctx, fpkPath)
 	if err != nil {
 		return err
@@ -712,9 +863,9 @@ func (a *LinuxAppCenter) InstallFpkWithWizard(ctx context.Context, fpkPath strin
 		removeStagedPackage(staged.Path)
 		return fmt.Errorf("%s 已安装，请使用更新功能", staged.AppName)
 	}
-	if volume <= 0 {
+	if dataVolume <= 0 {
 		removeStagedPackage(staged.Path)
-		return fmt.Errorf("未指定安装存储卷")
+		return fmt.Errorf("未指定数据存储卷。请在设置中选择安装位置后重试")
 	}
 
 	info, err := stagedPackageInfo(ctx, staged)
@@ -722,9 +873,10 @@ func (a *LinuxAppCenter) InstallFpkWithWizard(ctx context.Context, fpkPath strin
 		removeStagedPackage(staged.Path)
 		return fmt.Errorf("安装前检查失败: %w", err)
 	}
-	if info.PackageVerification.RequiresConfirmation {
+	installType, _, err := a.packagePreflight(staged, info)
+	if err != nil {
 		removeStagedPackage(staged.Path)
-		return ErrPackageConfirmationRequired
+		return err
 	}
 	if params == nil {
 		params = []WizardParam{}
@@ -739,8 +891,8 @@ func (a *LinuxAppCenter) InstallFpkWithWizard(ctx context.Context, fpkPath strin
 		"packageType": staged.PackageType,
 		"systemParameters": map[string]any{
 			"agreedToProtocol": true,
-			"installVolumeID":  volume,
-			"dataVolumeId":     volume,
+			"installVolumeID":  installVolumeID(installType, dataVolume),
+			"dataVolumeId":     dataVolume,
 			"immediateStart":   false,
 		},
 		"customParameters": params,

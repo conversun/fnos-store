@@ -20,6 +20,34 @@ func linkSubSymlink(t *testing.T, appDir, sub, dst string) {
 	}
 }
 
+func TestInstalledAppTypeFromTarget(t *testing.T) {
+	rootAppsDir := filepath.Join(t.TempDir(), "usr", "local", "apps", "@appcenter")
+	vol := filepath.Join(t.TempDir(), "vol2")
+	volumes := []VolumeInfo{{Index: 2, Path: vol}}
+	for _, tc := range []struct {
+		name, target, want string
+	}{
+		{"root", filepath.Join(rootAppsDir, "example"), "root"},
+		{"volume", filepath.Join(vol, "@appcenter", "example"), "volume"},
+		{"unknown", filepath.Join(t.TempDir(), "unmounted", "@appcenter", "example"), ""},
+		{"missing-target", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			appDir := filepath.Join(t.TempDir(), "example")
+			if err := os.Mkdir(appDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if tc.target != "" {
+				linkSubSymlink(t, appDir, "target", tc.target)
+			}
+			linkSubSymlink(t, appDir, "meta", filepath.Join(vol, "@appmeta", "example"))
+			if got := installedAppType(appDir, rootAppsDir, volumes); got != tc.want {
+				t.Errorf("installedAppType = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // Root-type apps (install_type = root, e.g. nvidia-driver) are installed to the
 // SYSTEM filesystem, so target/var resolve off-volume and only meta — fnOS's
 // own per-app volume association — still lands on a storage volume. Measured

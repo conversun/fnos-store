@@ -897,6 +897,12 @@ func (p *installPipeline) runStandard(ctx context.Context, stream *sseStream, op
 	defer os.Remove(fpkPath)
 
 	if app.AppType == "docker" {
+		if route != routeInstallLocal {
+			if err := p.preflightStagedPackage(ctx, fpkPath); err != nil {
+				_ = stream.sendOperationError(err)
+				return
+			}
+		}
 		dir, err := p.extractFpk(fpkPath)
 		if err == nil {
 			pullErr := p.dockerPull(ctx, stream, dir, app)
@@ -1016,13 +1022,8 @@ func (p *installPipeline) runSelfUpdate(ctx context.Context, stream *sseStream, 
 		return
 	}
 
-	wizard, err := p.readStagedWizard(ctx, fpkPath)
-	if err != nil {
+	if err := p.preflightStagedPackage(ctx, fpkPath); err != nil {
 		_ = stream.sendOperationError(err)
-		return
-	}
-	if wizard != nil && wizard.RequiresPackageConfirmation {
-		_ = stream.sendOperationError(platform.ErrPackageConfirmationRequired)
 		return
 	}
 
@@ -1114,6 +1115,14 @@ func (p *installPipeline) fetchWizard(ctx context.Context, app core.AppInfo) (*p
 	}
 	defer os.Remove(fpkPath)
 	return p.readStagedWizard(ctx, fpkPath)
+}
+
+func (p *installPipeline) preflightStagedPackage(ctx context.Context, fpkPath string) error {
+	wizard, err := p.readStagedWizard(ctx, fpkPath)
+	if err != nil {
+		return err
+	}
+	return wizard.PreflightError()
 }
 
 func (p *installPipeline) readStagedWizard(ctx context.Context, fpkPath string) (*platform.AppWizard, error) {
