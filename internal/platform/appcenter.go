@@ -87,6 +87,14 @@ type AppCenter interface {
 	// uninstall-then-reinstall and destroys the app when the reinstall fails.
 	UpgradeFpk(ctx context.Context, fpkPath string, params []WizardParam) error
 
+	// UpgradeFpkWithConfirmation is UpgradeFpk with an explicit user decision
+	// for unsigned packages. allowUnsigned must come from a real confirmation.
+	UpgradeFpkWithConfirmation(ctx context.Context, fpkPath string, params []WizardParam, allowUnsigned bool) error
+
+	// FetchPackageVerification stages an fpk and reports its signature verdict
+	// without installing anything, so the UI can ask before upgrading.
+	FetchPackageVerification(ctx context.Context, fpkPath string) (*PackageVerificationResult, error)
+
 	// FetchWizard returns an app's install-time form definition without
 	// installing anything, so the UI can ask the same questions the native
 	// App Center does.

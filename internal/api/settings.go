@@ -32,6 +32,7 @@ type settingsResponse struct {
 	CustomDockerMirror  string                 `json:"custom_docker_mirror,omitempty"`
 	InstallVolume       int                    `json:"install_volume"`
 	VolumeOptions       []volumeOptionResponse `json:"volume_options"`
+	TrustUnsigned       bool                   `json:"trust_unsigned"`
 }
 
 type settingsRequest struct {
@@ -42,6 +43,7 @@ type settingsRequest struct {
 	CustomGitHubMirror string  `json:"custom_github_mirror"`
 	CustomDockerMirror string  `json:"custom_docker_mirror"`
 	InstallVolume      int     `json:"install_volume"`
+	TrustUnsigned      bool    `json:"trust_unsigned"`
 }
 
 func githubMirrorOptionsResponse() []mirrorOptionResponse {
@@ -89,6 +91,7 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, _ *http.Request) {
 		CustomDockerMirror:  cfg.CustomDockerMirror,
 		InstallVolume:       cfg.InstallVolume,
 		VolumeOptions:       volOpts,
+		TrustUnsigned:       cfg.TrustUnsigned,
 	})
 }
 
@@ -136,6 +139,7 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		CustomDockerMirror: req.CustomDockerMirror,
 		InstallVolume:      req.InstallVolume,
 		IgnoredApps:        existing.IgnoredApps,
+		TrustUnsigned:      req.TrustUnsigned,
 	}
 
 	if err := s.configMgr.SaveConfig(cfg); err != nil {
@@ -166,5 +170,6 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		CustomDockerMirror:  req.CustomDockerMirror,
 		InstallVolume:       req.InstallVolume,
 		VolumeOptions:       volOpts,
+		TrustUnsigned:       req.TrustUnsigned,
 	})
 }

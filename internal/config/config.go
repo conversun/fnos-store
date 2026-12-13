@@ -170,6 +170,9 @@ type Config struct {
 	CustomDockerMirror string   `json:"custom_docker_mirror,omitempty"`
 	InstallVolume      int      `json:"install_volume"`
 	IgnoredApps        []string `json:"ignored_apps,omitempty"`
+	// TrustUnsigned skips the per-upgrade dialog for unsigned packages. Off by
+	// default; "invalid" and "unavailable" signatures are never skippable.
+	TrustUnsigned bool `json:"trust_unsigned"`
 }
 
 // IsAppIgnored returns true if the given app is in the ignored list.

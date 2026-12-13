@@ -256,3 +256,33 @@ func (s *Server) handleGetWizard(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, wizard)
 }
+
+// handleGetVerification is the upgrade preflight: it stages the candidate fpk
+// and returns the daemon's signature verdict so the UI can ask the user before
+// submitting an upgrade task. It changes nothing about the installed app.
+func (s *Server) handleGetVerification(w http.ResponseWriter, r *http.Request) {
+	appName := r.PathValue("appname")
+	if appName == "" {
+		writeAPIError(w, http.StatusBadRequest, "appname is required")
+		return
+	}
+	app, ok := s.getRegistryApp(appName)
+	if !ok {
+		writeAPIError(w, http.StatusNotFound, "app not found")
+		return
+	}
+	if !app.Installed {
+		writeAPIError(w, http.StatusBadRequest, "应用未安装，请使用安装功能")
+		return
+	}
+	if app.DownloadURL == "" {
+		writeAPIError(w, http.StatusNotFound, "no download available")
+		return
+	}
+	result, err := s.pipeline.fetchPackageVerification(r.Context(), app)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
