@@ -4,6 +4,19 @@
 
 面向 [飞牛 fnOS](https://www.fnnas.com/) 的第三方应用商店，提供友好的 Web 界面管理第三方应用。
 
+## 下载与安装
+
+**[下载最新版商店安装包（x86 / ARM）](https://github.com/conversun/fnos-apps/releases?q=fnos-apps-store)**。打开最新一条商店发布记录，在 **Assets** 中按 NAS 架构选择文件。
+
+| NAS 架构 | 安装包文件名 |
+| --- | --- |
+| Intel / AMD 64 位（x86_64、amd64） | `fnos-apps-store_版本号_x86.fpk` |
+| ARM 64 位（aarch64、arm64） | `fnos-apps-store_版本号_arm.fpk` |
+
+在飞牛「应用中心」选择「手动安装」，上传 `.fpk`，按系统提示完成确认。旧版商店无法自更新时，也可以这样覆盖升级并保留应用数据。完成后从飞牛桌面打开商店。
+
+本仓库 Releases 中的 `store-server-linux-amd64` 是 x86-64 独立服务程序。飞牛手动安装需要上方链接中的 `.fpk`。
+
 > ⭐️ 如果觉得本项目对你有帮助，请右上角点个 Star！
 
 ## 功能特性
