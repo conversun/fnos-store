@@ -16,7 +16,8 @@ import (
 )
 
 type LinuxAppCenter struct {
-	CLIPath string
+	CLIPath     string
+	versionPath string
 }
 
 func NewAppCenter(_ string) AppCenter {

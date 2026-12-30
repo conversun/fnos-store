@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
+	"time"
 
 	"fnos-store/internal/config"
 	"fnos-store/internal/platform"
@@ -26,10 +28,17 @@ type FNOSAppsSource struct {
 	platform  string
 	name      string
 	configMgr *config.Manager
+	cacheMu   sync.Mutex
 }
 
 type appsJSONPayload struct {
-	Apps []appsJSONEntry `json:"apps"`
+	Apps        []appsJSONEntry `json:"apps"`
+	GeneratedAt time.Time       `json:"generated_at"`
+}
+
+type appsCatalog struct {
+	apps        []RemoteApp
+	generatedAt time.Time
 }
 
 type appsJSONEntry struct {
@@ -83,15 +92,22 @@ func (s *FNOSAppsSource) FetchApps(ctx context.Context) ([]RemoteApp, error) {
 }
 
 func (s *FNOSAppsSource) FetchAppsWithProgress(ctx context.Context, onProgress ProgressFunc) ([]RemoteApp, error) {
-	apps, raw, err := fetchCatalog(ctx, s.fetcher, catalogConfig(s.configMgr), s.appsURL, s.decodeApps, onProgress)
+	cached, _ := s.readCache()
+	decode := func(raw []byte, prefix string) (appsCatalog, error) {
+		catalog, err := s.decodeApps(raw, prefix)
+		if err == nil && catalog.generatedAt.Before(cached.generatedAt) {
+			return appsCatalog{}, errors.New("镜像应用目录早于本地缓存")
+		}
+		return catalog, err
+	}
+	catalog, raw, err := fetchCatalog(ctx, s.fetcher, catalogConfig(s.configMgr), s.appsURL, decode, onProgress)
 	if err == nil {
-		_ = s.writeCache(raw)
-		return apps, nil
+		return s.rememberCatalog(catalog, raw), nil
 	}
 
 	cached, cacheErr := s.readCache()
 	if cacheErr == nil {
-		return cached, nil
+		return cached.apps, nil
 	}
 
 	if local, localErr := s.readLocal(); localErr == nil {
@@ -101,10 +117,13 @@ func (s *FNOSAppsSource) FetchAppsWithProgress(ctx context.Context, onProgress P
 	return nil, fmt.Errorf("获取远程应用列表失败：%w", err)
 }
 
-func (s *FNOSAppsSource) decodeApps(raw []byte, prefix string) ([]RemoteApp, error) {
+func (s *FNOSAppsSource) decodeApps(raw []byte, prefix string) (appsCatalog, error) {
 	var payload appsJSONPayload
 	if err := json.Unmarshal(raw, &payload); err != nil {
-		return nil, fmt.Errorf("解析 apps.json 失败：%w", err)
+		return appsCatalog{}, fmt.Errorf("解析 apps.json 失败：%w", err)
+	}
+	if payload.Apps == nil {
+		return appsCatalog{}, errors.New("apps.json 缺少应用列表")
 	}
 
 	apps := make([]RemoteApp, 0, len(payload.Apps))
@@ -150,14 +169,27 @@ func (s *FNOSAppsSource) decodeApps(raw []byte, prefix string) ([]RemoteApp, err
 		apps = append(apps, app)
 	}
 
-	return apps, nil
+	return appsCatalog{apps: apps, generatedAt: payload.GeneratedAt}, nil
 }
 
 func (s *FNOSAppsSource) supportsPlatform(platforms []string) bool {
-	if len(platforms) == 0 {
+	if platforms == nil {
 		return true
 	}
 	return slices.Contains(platforms, s.platform)
+}
+
+func (s *FNOSAppsSource) rememberCatalog(catalog appsCatalog, raw []byte) []RemoteApp {
+	s.cacheMu.Lock()
+	defer s.cacheMu.Unlock()
+
+	// A concurrent refresh may have saved a newer catalog while this one
+	// was fetching. Keep the cached snapshot if that happened.
+	if cached, err := s.readCache(); err == nil && catalog.generatedAt.Before(cached.generatedAt) {
+		return cached.apps
+	}
+	_ = s.writeCache(raw)
+	return catalog.apps
 }
 
 func (s *FNOSAppsSource) writeCache(raw []byte) error {
@@ -170,29 +202,35 @@ func (s *FNOSAppsSource) writeCache(raw []byte) error {
 		return fmt.Errorf("create cache dir %q: %w", cacheDir, err)
 	}
 
-	if err := os.WriteFile(s.cachePath, raw, 0o644); err != nil {
+	tmp, err := os.CreateTemp(cacheDir, ".apps-*.json")
+	if err != nil {
+		return fmt.Errorf("create apps cache temp file: %w", err)
+	}
+	defer os.Remove(tmp.Name())
+	_, writeErr := tmp.Write(raw)
+	closeErr := tmp.Close()
+	if err := errors.Join(writeErr, closeErr); err != nil {
 		return fmt.Errorf("write apps cache %q: %w", s.cachePath, err)
 	}
-
-	return nil
+	return os.Rename(tmp.Name(), s.cachePath)
 }
 
-func (s *FNOSAppsSource) readCache() ([]RemoteApp, error) {
+func (s *FNOSAppsSource) readCache() (appsCatalog, error) {
 	if s.cachePath == "" {
-		return nil, errors.New("cache path is empty")
+		return appsCatalog{}, errors.New("cache path is empty")
 	}
 
 	raw, err := os.ReadFile(s.cachePath)
 	if err != nil {
-		return nil, fmt.Errorf("read apps cache %q: %w", s.cachePath, err)
+		return appsCatalog{}, fmt.Errorf("read apps cache %q: %w", s.cachePath, err)
 	}
 
-	apps, err := s.decodeApps(raw, s.offlineIconPrefix())
+	catalog, err := s.decodeApps(raw, s.offlineIconPrefix())
 	if err != nil {
-		return nil, fmt.Errorf("decode cached apps: %w", err)
+		return appsCatalog{}, fmt.Errorf("decode cached apps: %w", err)
 	}
 
-	return apps, nil
+	return catalog, nil
 }
 
 func (s *FNOSAppsSource) readLocal() ([]RemoteApp, error) {
@@ -205,11 +243,10 @@ func (s *FNOSAppsSource) readLocal() ([]RemoteApp, error) {
 		return nil, fmt.Errorf("read local apps %q: %w", s.localPath, err)
 	}
 
-	apps, err := s.decodeApps(raw, s.offlineIconPrefix())
+	catalog, err := s.decodeApps(raw, s.offlineIconPrefix())
 	if err != nil {
 		return nil, fmt.Errorf("decode local apps %q: %w", s.localPath, err)
 	}
 
-	_ = s.writeCache(raw)
-	return apps, nil
+	return s.rememberCatalog(catalog, raw), nil
 }

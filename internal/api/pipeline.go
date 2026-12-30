@@ -871,7 +871,7 @@ func (p *installPipeline) runStandard(ctx context.Context, stream *sseStream, op
 		route = chooseInstallRoute(opName, p.ac.DaemonInstallAvailable())
 		// On builds with package confirmation, install-local has no way to
 		// surface the daemon's signature decision before trying to install.
-		if route == routeInstallLocal && core.CompareVersions(p.ac.UpgradeCapability().PlatformVersion, "1.2.1202") >= 0 {
+		if route == routeInstallLocal && platform.RequiresPackageVerification(p.ac.UpgradeCapability().PlatformVersion) {
 			_ = stream.sendError("暂时无法检查安装包是否需要签名确认。请稍后重试，或在飞牛系统应用中心手动安装。")
 			return
 		}

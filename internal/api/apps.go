@@ -7,6 +7,7 @@ import (
 
 	"fnos-store/internal/config"
 	"fnos-store/internal/core"
+	"fnos-store/internal/platform"
 	"fnos-store/internal/source"
 )
 
@@ -225,6 +226,7 @@ func (s *Server) handleReloadApps(w http.ResponseWriter, r *http.Request) {
 // those that do need a token, password or path would otherwise start up
 // misconfigured because the store silently accepted defaults.
 func (s *Server) handleGetWizard(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	appName := r.PathValue("appname")
 	if appName == "" {
 		writeAPIError(w, http.StatusBadRequest, "appname is required")
@@ -244,7 +246,7 @@ func (s *Server) handleGetWizard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	wizard, err := s.pipeline.fetchWizard(r.Context(), app)
+	wizard, err := s.pipeline.fetchWizard(platform.WithPackageConfirmation(r.Context(), appName, ""), app)
 	if err != nil {
 		// A wizard lookup failure must not block installing: fall back to
 		// "no wizard" so the user can still install with defaults, exactly as

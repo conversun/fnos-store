@@ -77,11 +77,20 @@ export interface CheckResponse {
   updates_available: number;
 }
 
+export interface PackageRisk {
+  appname: string;
+  version: string;
+  status: string;
+  reason: string;
+  fingerprint: string;
+}
+
 export interface UpdateProgress {
   type?: string;
   step: string;
   code?: string;
   appname?: string;
+  package_risk?: PackageRisk;
   progress?: number;
   message?: string;
   new_version?: string;
@@ -142,11 +151,18 @@ export interface SSEHandle {
  * Resolving it a second time here would double-apply the prefix and produce
  * `/store/store/api/...` behind a sub-path proxy.
  */
-function streamSSE(url: string, onEvent: SSECallback): SSEHandle {
+function streamSSE(url: string, onEvent: SSECallback, fingerprint?: string): SSEHandle {
   const controller = new AbortController();
 
   const promise = (async () => {
-    const response = await mutationFetch(url, { method: 'POST', signal: controller.signal });
+    const response = await mutationFetch(url, {
+      method: 'POST',
+      signal: controller.signal,
+      ...(fingerprint && {
+        headers: { 'X-FNOS-Package-Confirmation': fingerprint },
+        redirect: 'error',
+      }),
+    });
     if (!response.ok) {
       const body: unknown = await response.json().catch(() => null);
       const message = typeof body === 'object' && body !== null
@@ -233,6 +249,7 @@ export interface AppWizard {
   version?: string;
   has_wizard: boolean;
   requires_package_confirmation?: boolean;
+  package_risk?: PackageRisk;
   /** Raw fnOS wizard definition; rendered as-is so new field types keep working. */
   content?: WizardStep[];
   install_volume_id?: number;
@@ -255,19 +272,19 @@ export interface WizardItem {
 
 export const appDownloadUrl = (appname: string) => apiUrl(`/api/apps/${encodeURIComponent(appname)}/download`);
 
-export const fetchWizard = async (appname: string): Promise<AppWizard> => {
-  const r = await fetch(apiUrl(`/api/apps/${appname}/wizard`));
+export const fetchWizard = async (appname: string, signal?: AbortSignal): Promise<AppWizard> => {
+  const r = await fetch(apiUrl(`/api/apps/${appname}/wizard`), { signal, cache: 'no-store' });
   if (!r.ok) return { appname, has_wizard: false };
   return r.json();
 };
 
-export const installApp = (appname: string, onEvent: SSECallback, wizard?: WizardParam[]): SSEHandle => {
+export const installApp = (appname: string, onEvent: SSECallback, wizard?: WizardParam[], fingerprint?: string): SSEHandle => {
   const qs = wizard && wizard.length ? `?wizard=${encodeURIComponent(JSON.stringify(wizard))}` : '';
-  return streamSSE(apiUrl(`/api/apps/${appname}/install${qs}`), onEvent);
+  return streamSSE(apiUrl(`/api/apps/${appname}/install${qs}`), onEvent, fingerprint);
 };
 
-export const updateApp = (appname: string, onEvent: SSECallback): SSEHandle => {
-  return streamSSE(apiUrl(`/api/apps/${appname}/update`), onEvent);
+export const updateApp = (appname: string, onEvent: SSECallback, fingerprint?: string): SSEHandle => {
+  return streamSSE(apiUrl(`/api/apps/${appname}/update`), onEvent, fingerprint);
 };
 
 export const uninstallApp = (appname: string, onEvent: SSECallback): SSEHandle => {
@@ -383,8 +400,8 @@ export const fetchStoreUpdate = async (): Promise<StoreUpdateInfo> => {
   return response.json();
 };
 
-export const triggerStoreUpdate = (onEvent: SSECallback): SSEHandle => {
-  return streamSSE(apiUrl('/api/store-update'), onEvent);
+export const triggerStoreUpdate = (onEvent: SSECallback, fingerprint?: string): SSEHandle => {
+  return streamSSE(apiUrl('/api/store-update'), onEvent, fingerprint);
 };
 
 export const ignoreUpdate = async (appname: string): Promise<void> => {

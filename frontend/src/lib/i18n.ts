@@ -78,6 +78,7 @@ export function stepText(step?: string): string {
     case 'downloading': return t('正在下载...');
     case 'pulling': return t('正在拉取镜像...');
     case 'installing': return t('正在安装...');
+    case 'confirming': return t('此安装包未签名');
     case 'verifying': return t('正在验证...');
     case 'starting': return t('正在启动...');
     case 'stopping': return t('正在停止...');

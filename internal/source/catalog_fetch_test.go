@@ -102,15 +102,105 @@ func TestFetchAppsUsesSuccessfulMirrorForIcons(t *testing.T) {
 	}
 }
 
+func TestFetchAppsSkipsCatalogOlderThanCache(t *testing.T) {
+	const stale = `{"generated_at":"2026-12-14T00:00:00Z","apps":[
+		{"appname":"homeassistant","release_tag":"homeassistant/v2026.12.2","file_prefix":"homeassistant","fpk_version":"2026.12.2","platforms":["x86","arm"]}
+	]}`
+	const cached = `{"generated_at":"2026-12-15T00:00:00Z","apps":[
+		{"appname":"homeassistant","release_tag":"homeassistant/v2026.12.2-r1","file_prefix":"homeassistant","fpk_version":"2026.12.2-r1","platforms":["x86","arm"]}
+	]}`
+	const fresh = `{"generated_at":"2026-12-30T00:00:00Z","apps":[
+		{"appname":"homeassistant","release_tag":"homeassistant/v2026.12.4","file_prefix":"homeassistant","fpk_version":"2026.12.4","platforms":["x86","arm"]}
+	]}`
+	cfg := config.Config{Mirror: config.DefaultMirror}
+	prefixes := config.GitHubFallbackPrefixes(cfg.Mirror, cfg)
+	firstMirror, err := url.Parse(prefixes[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, nextResponse, wantCache, wantVersion string
+	}{
+		{"fresh fallback", fresh, fresh, "2026.12.4"},
+		{"every mirror stale", stale, cached, "2026.12.2-r1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cachePath := writeCatalogTestCache(t, cached)
+			src := NewFNOSAppsSource(cachePath, "", nil)
+			src.platform = "arm"
+			src.fetcher.client = catalogTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if got := r.Header.Get("Cache-Control"); got != "no-cache" {
+					t.Errorf("request Cache-Control = %q, want no-cache", got)
+				}
+				if r.Host == firstMirror.Host {
+					_, _ = io.WriteString(w, stale)
+					return
+				}
+				_, _ = io.WriteString(w, tc.nextResponse)
+			})
+
+			var progress []FetchProgress
+			apps, err := src.FetchAppsWithProgress(t.Context(), func(p FetchProgress) {
+				progress = append(progress, p)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantAsset := githubReleaseBase + "/homeassistant/v" + tc.wantVersion + "/homeassistant_" + tc.wantVersion + "_arm.fpk"
+			if len(apps) != 1 || apps[0].FpkVersion != tc.wantVersion || apps[0].FpkURL != wantAsset {
+				t.Fatalf("got %#v, want %q", apps, wantAsset)
+			}
+			if len(progress) < 4 || progress[1].Status != "failed" || progress[1].URL != prefixes[0] {
+				t.Errorf("first mirror was not rejected: %#v", progress)
+			}
+			raw, err := os.ReadFile(cachePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(raw) != tc.wantCache {
+				t.Errorf("wrong cached catalog: %s", raw)
+			}
+		})
+	}
+}
+
+func TestDecodeAppsFiltersDeclaredArchitectures(t *testing.T) {
+	src := NewFNOSAppsSource("", "", nil)
+	raw := []byte(`{"apps":[
+		{"appname":"melody-hub","release_tag":"melody-hub/v1.0.0-r6","file_prefix":"melody-hub","fpk_version":"1.0.0-r6","platforms":["x86"]},
+		{"appname":"legacy","release_tag":"legacy/v1","file_prefix":"legacy","fpk_version":"1"},
+		{"appname":"unavailable","platforms":[]}
+	]}`)
+	src.platform = "arm"
+	catalog, err := src.decodeApps(raw, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantARM := githubReleaseBase + "/legacy/v1/legacy_1_arm.fpk"
+	if len(catalog.apps) != 1 || catalog.apps[0].AppName != "legacy" || catalog.apps[0].FpkURL != wantARM {
+		t.Fatalf("ARM catalog = %#v, want only %q", catalog.apps, wantARM)
+	}
+	src.platform = "x86"
+	catalog, err = src.decodeApps(raw, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantX86 := githubReleaseBase + "/melody-hub/v1.0.0-r6/melody-hub_1.0.0-r6_x86.fpk"
+	if len(catalog.apps) != 2 || catalog.apps[0].AppName != "melody-hub" || catalog.apps[0].FpkURL != wantX86 {
+		t.Fatalf("x86 catalog = %#v, want %q and legacy", catalog.apps, wantX86)
+	}
+}
+
 func TestDecodeAppsServicePortSpecs(t *testing.T) {
 	src := NewFNOSAppsSource("", "", nil)
-	apps, err := src.decodeApps([]byte(`{"apps":[
+	catalog, err := src.decodeApps([]byte(`{"apps":[
 		{"appname":"legacy","service_port":8080},
 		{"appname":"mixed","service_port":8000,"service_port_spec":"${wizard_http_port}, 8443"}
 	]}`), "")
 	if err != nil {
 		t.Fatal(err)
 	}
+	apps := catalog.apps
 	if len(apps) != 2 {
 		t.Fatalf("got %d apps, want 2", len(apps))
 	}

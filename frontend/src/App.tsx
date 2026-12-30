@@ -8,9 +8,10 @@ import AppDetailDialog from './components/AppDetailDialog';
 import ProgressOverlay from './components/ProgressOverlay';
 import SettingsDialog from './components/SettingsDialog';
 import WizardDialog from './components/WizardDialog';
+import PackageRiskDialog from './components/PackageRiskDialog';
 import RecommendedAppCard from './components/RecommendedAppCard';
 import { appDownloadUrl, fetchApps, triggerCheck, installApp, updateApp, uninstallApp, cleanupApp, fetchStatus, fetchStoreUpdate, triggerStoreUpdate, reloadApps, ignoreUpdate, unignoreUpdate, fetchRecommended, fetchWizard } from './api/client';
-import type { AppInfo, AppOperation, SSECallback, RecommendedApp, AppWizard, WizardParam } from './api/client';
+import type { AppInfo, AppOperation, SSECallback, RecommendedApp, AppWizard, WizardParam, PackageRisk, UpdateProgress } from './api/client';
 import { toast } from "sonner"
 import { Toaster } from "@/components/ui/sonner"
 import { ReportFailureDialog } from './components/ReportFailureDialog';
@@ -58,7 +59,16 @@ type CategoryKey = typeof CATEGORIES[number]['key'];
 
 type SortKey = 'default' | 'downloads' | 'name' | 'updated';
 
-function showPackageConfirmation(appname: string, name: string, operation: 'install' | 'update') {
+type PackageOperation = 'install' | 'update';
+
+interface PackagePrompt {
+  id: number;
+  operation: PackageOperation;
+  risk: PackageRisk;
+  resolve: (fingerprint?: string) => void;
+}
+
+function showManualInstall(appname: string, name: string, operation: PackageOperation) {
   toast.info(t('{name} 需要确认安装包签名', { name }), {
     duration: 15000,
     description: (
@@ -73,6 +83,36 @@ function showPackageConfirmation(appname: string, name: string, operation: 'inst
       </Button>
     ),
   });
+}
+
+// Wait for the first stream to close before starting a confirmed POST. A
+// second challenge (including a changed package) always falls back to manual.
+async function runPackageRequest(
+  send: (handler: SSECallback, fingerprint?: string) => Promise<void>,
+  onEvent: SSECallback,
+  onChallenge: (event: UpdateProgress, alreadyConfirmed: boolean) => Promise<string | undefined>,
+  fingerprint?: string,
+) {
+  const attempt = async (confirmation?: string) => {
+    let challenge: UpdateProgress | undefined;
+    let ended = false;
+    await send(event => {
+      if (ended) return;
+      ended = event.step === 'error' || event.step === 'done';
+      if (event.step === 'error' && event.code === 'package_confirmation_required') {
+        challenge = event;
+      } else {
+        onEvent(event);
+      }
+    }, confirmation);
+    return challenge;
+  };
+  const first = await attempt(fingerprint);
+  if (!first) return;
+  const accepted = await onChallenge(first, !!fingerprint);
+  if (!accepted || fingerprint) return;
+  const second = await attempt(accepted);
+  if (second) await onChallenge(second, true);
 }
 
 const App: React.FC = () => {
@@ -108,10 +148,9 @@ const App: React.FC = () => {
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reloadHandleRef = useRef<{ cancel: () => void } | null>(null);
   const appOperationsRef = useRef<Map<string, AppOperation>>(new Map());
-  // Keep ref synced with state so guards in event handlers see current value
-  // without forcing them to depend on appOperations (which would re-create
-  // them on every progress update and trigger child re-renders).
-  appOperationsRef.current = appOperations;
+  const [packagePrompts, setPackagePrompts] = useState<PackagePrompt[]>([]);
+  const packagePrompt = packagePrompts[0];
+  const promptId = useRef(0);
 
   const [settingsVisible, setSettingsVisible] = useState(false);
   const [storeHasUpdate, setStoreHasUpdate] = useState(false);
@@ -125,9 +164,12 @@ const App: React.FC = () => {
   // exists we ask first, then install with the answers — matching what the
   // native App Center does. Previously the store silently accepted defaults,
   // so an app needing a token or password came up misconfigured.
-  const [wizardApp, setWizardApp] = useState<AppInfo | null>(null);
-  const [wizardDef, setWizardDef] = useState<AppWizard | null>(null);
-  const [wizardLoading, setWizardLoading] = useState(false);
+  const wizardRequest = useRef<AbortController | null>(null);
+  const [wizard, setWizard] = useState<{
+    app: AppInfo;
+    definition: AppWizard | null;
+    submit?: (params: WizardParam[]) => void;
+  } | null>(null);
   const [detailApp, setDetailApp] = useState<AppInfo | null>(null);
   const [successInfo, setSuccessInfo] = useState<{app: AppInfo; operation: 'install' | 'update'} | null>(null);
   const [sortBy, setSortBy] = useState<SortKey>('default');
@@ -156,18 +198,39 @@ const App: React.FC = () => {
       }
       reloadHandleRef.current?.cancel();
       reloadHandleRef.current = null;
+      wizardRequest.current?.abort();
     };
   }, []);
 
   const setAppOp = useCallback((appname: string, op: AppOperation | null) => {
-    setAppOperations(prev => {
-      const next = new Map(prev);
-      if (op === null) {
-        next.delete(appname);
-      } else {
-        next.set(appname, op);
-      }
-      return next;
+    // The guard must also cover a second click before React's next render.
+    const next = new Map(appOperationsRef.current);
+    if (op === null) next.delete(appname);
+    else next.set(appname, op);
+    appOperationsRef.current = next;
+    setAppOperations(next);
+  }, []);
+
+  const confirmPackage = useCallback(async (
+    app: Pick<AppInfo, 'appname' | 'display_name'>,
+    operation: PackageOperation,
+    source: AppWizard | UpdateProgress,
+    alreadyConfirmed = false,
+  ) => {
+    const risk = source.package_risk;
+    if (alreadyConfirmed || !risk || risk.status !== 'unsigned'
+      || risk.appname !== app.appname || (source.appname !== undefined && source.appname !== app.appname)
+      || typeof risk.fingerprint !== 'string' || !/^[0-9a-f]{64}$/.test(risk.fingerprint)
+      || typeof risk.version !== 'string' || !risk.version.trim()
+      || risk.reason !== 'signature_missing') {
+      showManualInstall(app.appname, app.display_name, operation);
+      return;
+    }
+    // Independent streams can finish together. Never replace another app's
+    // pending decision, or let a previous click resolve the next prompt.
+    const id = ++promptId.current;
+    return new Promise<string | undefined>(resolve => {
+      setPackagePrompts(queue => [...queue, { id, risk, operation, resolve }]);
     });
   }, []);
 
@@ -282,13 +345,6 @@ const App: React.FC = () => {
     }
 
     if (data.step === 'error') {
-      if (operation !== 'uninstall' && data.code === 'package_confirmation_required') {
-        if (selfUpdateRestartSeenRef.current) clearSelfUpdate();
-        setAppOp(appname, null);
-        showPackageConfirmation(appname, app.display_name, operation);
-        loadApps();
-        return;
-      }
       const lastStep = appOperationsRef.current.get(appname)?.step || 'starting';
       toast.error(t('应用操作失败'), {
         description: `${t('原始诊断信息')}: ${data.message || t('发生未知错误')}`,
@@ -297,15 +353,10 @@ const App: React.FC = () => {
           onClick: () => setReportTarget({ app: appname, step: lastStep, error: data.message || t('发生未知错误') })
         }
       });
-      setAppOp(appname, null);
-      loadApps();
       return;
     }
 
     if (data.step === 'done') {
-      setAppOp(appname, null);
-      loadApps();
-
       if (operation === 'uninstall') {
         toast.success(t('{name} 已卸载', { name: app.display_name }));
       } else {
@@ -321,8 +372,9 @@ const App: React.FC = () => {
       speed: data.speed,
       downloaded: data.downloaded,
       total: data.total,
+      cancel: appOperationsRef.current.get(appname)?.cancel,
     });
-  }, [clearSelfUpdate, pollForRestart, setAppOp]);
+  }, [pollForRestart, setAppOp]);
 
   const handleCheck = async () => {
     setChecking(true);
@@ -337,123 +389,94 @@ const App: React.FC = () => {
     }
   };
 
-  const runInstall = useCallback(async (app: AppInfo, wizard?: WizardParam[]) => {
+  const runAppOperation = useCallback(async (
+    app: AppInfo, operation: PackageOperation, params?: WizardParam[], fingerprint?: string,
+  ) => {
     const appname = app.appname;
-    // Guard: prevent double-trigger overwriting an in-flight operation's cancel handle.
     if (appOperationsRef.current.has(appname)) return;
-
-    const handler = createSSEHandler(app, 'install');
-    const handle = installApp(appname, handler, wizard);
-    setAppOp(appname, {
-      step: 'starting',
-      progress: 0,
-      message: t('正在安装 {name}...', { name: app.display_name }),
-      cancel: handle.cancel,
-    });
-
+    const handler = createSSEHandler(app, operation);
+    let cancelled = false;
+    let restarting = false;
     try {
-      await handle.promise;
+      await runPackageRequest((onEvent, confirmation) => {
+        const handle = operation === 'install'
+          ? installApp(appname, onEvent, params, confirmation)
+          : updateApp(appname, onEvent, confirmation);
+        setAppOp(appname, {
+          step: 'starting',
+          progress: 0,
+          message: t(operation === 'install' ? '正在安装 {name}...' : '正在更新 {name}...', { name: app.display_name }),
+          cancel: () => {
+            cancelled = true;
+            handle.cancel();
+          },
+        });
+        return handle.promise;
+      }, event => {
+        if (cancelled) return;
+        if (event.step === 'self_update') restarting = true;
+        handler(event);
+      }, async (event, alreadyConfirmed) => {
+        if (cancelled) return;
+        if (restarting) {
+          clearSelfUpdate();
+          restarting = false;
+        }
+        setAppOp(appname, { step: 'confirming', progress: 0, message: t('此安装包未签名') });
+        return confirmPackage(app, operation, event, alreadyConfirmed);
+      }, fingerprint);
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') {
         toast.info(t('已取消'));
-        setAppOp(appname, null);
         return;
       }
-      // Self-update path: backend kills itself; SSE drop is expected ONLY
-      // after we have actually seen the 'self_update' event.
-      // pollForRestart() (started by self_update event) handles recovery.
-      if (selfUpdateRestartSeenRef.current) {
-        return;
-      }
+      if (restarting) return;
       console.error(error);
-      toast.error(t('安装请求失败'), {
+      toast.error(t(operation === 'install' ? '安装请求失败' : '更新请求失败'), {
         action: {
           label: t('上报'),
           onClick: () => setReportTarget({ app: app.appname, step: 'request', error: error instanceof Error ? error.message : String(error) })
         }
       });
     } finally {
-      const hadOperation = appOperationsRef.current.has(appname);
-      setAppOperations(prev => {
-        if (!prev.has(appname)) return prev;
-        const next = new Map(prev);
-        next.delete(appname);
-        return next;
-      });
-      // Skip loadApps during self-update: the server is restarting and the
-      // poll-then-reload flow will refresh the entire page anyway.
-      if (hadOperation && !selfUpdateActiveRef.current) {
-        loadApps();
+      if (appOperationsRef.current.has(appname)) {
+        setAppOp(appname, null);
+        if (!selfUpdateActiveRef.current) loadApps();
       }
     }
-  }, [createSSEHandler, setAppOp]);
+  }, [clearSelfUpdate, confirmPackage, createSSEHandler, setAppOp]);
 
   const handleInstall = useCallback(async (app: AppInfo) => {
     if (appOperationsRef.current.has(app.appname)) return;
     // Probe for an install form first. A lookup failure must never block
     // installing, so anything unexpected falls through to a plain install.
-    setWizardApp(app);
-    setWizardLoading(true);
-    setWizardDef(null);
-    const w = await fetchWizard(app.appname).catch(() => null);
-    setWizardLoading(false);
-    if (w?.requires_package_confirmation === true) {
-      setWizardApp(null);
-      showPackageConfirmation(app.appname, app.display_name, 'install');
-      return;
+    wizardRequest.current?.abort();
+    const request = new AbortController();
+    wizardRequest.current = request;
+    setWizard({ app, definition: null });
+    const w = await fetchWizard(app.appname, request.signal).catch(() => null);
+    if (request.signal.aborted) return;
+    setWizard(null);
+    let fingerprint: string | undefined;
+    if (w?.requires_package_confirmation || w?.package_risk) {
+      fingerprint = await confirmPackage(app, 'install', w);
+      if (!fingerprint || request.signal.aborted) return;
     }
     if (w?.has_wizard && (w.content?.length ?? 0) > 0) {
-      setWizardDef(w);
+      setWizard({
+        app, definition: w,
+        submit: params => {
+          if (request.signal.aborted) return;
+          setWizard(null);
+          void runAppOperation(app, 'install', params, fingerprint);
+        },
+      });
       return;
     }
-    setWizardApp(null);
-    void runInstall(app);
-  }, [runInstall]);
+    void runAppOperation(app, 'install', undefined, fingerprint);
+  }, [confirmPackage, runAppOperation]);
 
-  const handleUpdate = useCallback(async (app: AppInfo) => {
-    const appname = app.appname;
-    if (appOperationsRef.current.has(appname)) return;
-
-    const handler = createSSEHandler(app, 'update');
-    const handle = updateApp(appname, handler);
-    setAppOp(appname, {
-      step: 'starting',
-      progress: 0,
-      message: t('正在更新 {name}...', { name: app.display_name }),
-      cancel: handle.cancel,
-    });
-
-    try {
-      await handle.promise;
-    } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') {
-        toast.info(t('已取消'));
-        setAppOp(appname, null);
-        return;
-      }
-      if (selfUpdateRestartSeenRef.current) {
-        return;
-      }
-      console.error(error);
-      toast.error(t('更新请求失败'), {
-        action: {
-          label: t('上报'),
-          onClick: () => setReportTarget({ app: app.appname, step: 'request', error: error instanceof Error ? error.message : String(error) })
-        }
-      });
-    } finally {
-      const hadOperation = appOperationsRef.current.has(appname);
-      setAppOperations(prev => {
-        if (!prev.has(appname)) return prev;
-        const next = new Map(prev);
-        next.delete(appname);
-        return next;
-      });
-      if (hadOperation && !selfUpdateActiveRef.current) {
-        loadApps();
-      }
-    }
-  }, [createSSEHandler, setAppOp]);
+  const handleUpdate = useCallback((app: AppInfo) => runAppOperation(app, 'update'), [runAppOperation]);
 
   const handleUninstall = (app: AppInfo) => {
     setPendingUninstallApp(app);
@@ -491,14 +514,8 @@ const App: React.FC = () => {
         }
       });
     } finally {
-      const hadOperation = appOperationsRef.current.has(appname);
-      setAppOperations(prev => {
-        if (!prev.has(appname)) return prev;
-        const next = new Map(prev);
-        next.delete(appname);
-        return next;
-      });
-      if (hadOperation) {
+      if (appOperationsRef.current.has(appname)) {
+        setAppOp(appname, null);
         loadApps();
       }
     }
@@ -529,14 +546,8 @@ const App: React.FC = () => {
   }, [pendingCleanupApp]);
 
   const handleCancelOp = useCallback((app: AppInfo) => {
-    const op = appOperations.get(app.appname);
-    if (op?.cancel) {
-      op.cancel();
-      toast.info(t('已取消'));
-      setAppOp(app.appname, null);
-      loadApps();
-    }
-  }, [appOperations, setAppOp]);
+    appOperationsRef.current.get(app.appname)?.cancel?.();
+  }, []);
 
   const handleIgnoreUpdate = useCallback(async (app: AppInfo) => {
     try {
@@ -559,11 +570,8 @@ const App: React.FC = () => {
   }, []);
 
   const handleStoreUpdate = useCallback(async () => {
-    setSelfUpdateActive(true);
-    selfUpdateActiveRef.current = true;
-    setSelfUpdateState({ message: t('正在更新商店...'), progress: 0 });
-
-    const handle = triggerStoreUpdate((data) => {
+    if (selfUpdateActiveRef.current) return;
+    const handler: SSECallback = data => {
       if (data.step === 'self_update') {
         selfUpdateRestartSeenRef.current = true;
         setSelfUpdateState({ message: t('商店正在重启...'), progress: 100 });
@@ -572,13 +580,13 @@ const App: React.FC = () => {
       }
       if (data.step === 'error') {
         clearSelfUpdate();
-        if (data.code === 'package_confirmation_required') {
-          showPackageConfirmation(data.appname || 'fnos-apps-store', 'fnOS Apps', 'update');
-          return;
-        }
         toast.error(t('商店更新失败'), {
           description: data.message ? `${t('原始诊断信息')}: ${data.message}` : undefined,
         });
+        return;
+      }
+      if (data.step === 'done') {
+        if (!selfUpdateRestartSeenRef.current) clearSelfUpdate();
         return;
       }
       setSelfUpdateState({
@@ -588,12 +596,20 @@ const App: React.FC = () => {
         downloaded: data.downloaded,
         total: data.total,
       });
-    });
+    };
 
     try {
-      await handle.promise;
+      await runPackageRequest((onEvent, fingerprint) => {
+        setSelfUpdateActive(true);
+        selfUpdateActiveRef.current = true;
+        setSelfUpdateState({ message: t('正在更新商店...'), progress: 0 });
+        return triggerStoreUpdate(onEvent, fingerprint).promise;
+      }, handler, (event, alreadyConfirmed) => {
+        clearSelfUpdate();
+        const appname = (!event.package_risk && event.appname) || 'fnos-apps-store';
+        return confirmPackage({ appname, display_name: 'fnOS Apps' }, 'update', event, alreadyConfirmed);
+      });
     } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') return;
       // Only suppress the toast if the backend actually emitted the self_update
       // event - otherwise pre-SSE failures (HTTP 409, network errors) would be
       // silently swallowed and the overlay would be stuck at 0% forever.
@@ -602,9 +618,10 @@ const App: React.FC = () => {
       }
       console.error(error);
       toast.error(t('商店更新失败'));
-      clearSelfUpdate();
+    } finally {
+      if (!selfUpdateRestartSeenRef.current) clearSelfUpdate();
     }
-  }, [clearSelfUpdate, pollForRestart]);
+  }, [clearSelfUpdate, confirmPackage, pollForRestart]);
 
   const filteredApps = apps.filter(app => {
     if (activeFilter === 'installed' && !app.installed) return false;
@@ -1187,22 +1204,27 @@ const App: React.FC = () => {
         />
       )}
 
-      {wizardApp && (
+      {wizard && (
         <WizardDialog
-          appDisplayName={wizardApp.display_name}
-          wizard={wizardDef}
-          loading={wizardLoading}
+          appDisplayName={wizard.app.display_name}
+          wizard={wizard.definition}
+          loading={!wizard.definition}
           onCancel={() => {
-            setWizardApp(null);
-            setWizardDef(null);
-            setWizardLoading(false);
+            wizardRequest.current?.abort();
+            setWizard(null);
           }}
-          onConfirm={(params) => {
-            const app = wizardApp;
-            setWizardApp(null);
-            setWizardDef(null);
-            setWizardLoading(false);
-            void runInstall(app, params);
+          onConfirm={params => wizard.submit?.(params)}
+        />
+      )}
+
+      {packagePrompt && !wizard && !selfUpdateActive && (
+        <PackageRiskDialog
+          key={packagePrompt.id}
+          operation={packagePrompt.operation}
+          risk={packagePrompt.risk}
+          onDecision={accepted => {
+            setPackagePrompts(queue => queue.filter(item => item !== packagePrompt));
+            packagePrompt.resolve(accepted ? packagePrompt.risk.fingerprint : undefined);
           }}
         />
       )}
@@ -1253,7 +1275,7 @@ const App: React.FC = () => {
         operation={detailApp ? appOperations.get(detailApp.appname) : undefined}
       />
 
-      {successInfo && (
+      {successInfo && !packagePrompt && !wizard && !selfUpdateActive && (
         <Dialog open={!!successInfo} onOpenChange={(open) => !open && setSuccessInfo(null)}>
           <DialogContent className="sm:max-w-sm">
             <DialogHeader>

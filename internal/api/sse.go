@@ -10,15 +10,16 @@ import (
 )
 
 type progressPayload struct {
-	Step       string `json:"step"`
-	Code       string `json:"code,omitempty"`
-	Progress   int    `json:"progress,omitempty"`
-	Message    string `json:"message,omitempty"`
-	NewVersion string `json:"new_version,omitempty"`
-	AppName    string `json:"appname,omitempty"`
-	Speed      int64  `json:"speed,omitempty"`
-	Downloaded int64  `json:"downloaded,omitempty"`
-	Total      int64  `json:"total,omitempty"`
+	Step        string                `json:"step"`
+	Code        string                `json:"code,omitempty"`
+	PackageRisk *platform.PackageRisk `json:"package_risk,omitempty"`
+	Progress    int                   `json:"progress,omitempty"`
+	Message     string                `json:"message,omitempty"`
+	NewVersion  string                `json:"new_version,omitempty"`
+	AppName     string                `json:"appname,omitempty"`
+	Speed       int64                 `json:"speed,omitempty"`
+	Downloaded  int64                 `json:"downloaded,omitempty"`
+	Total       int64                 `json:"total,omitempty"`
 }
 
 type sseStream struct {
@@ -69,9 +70,10 @@ func (s *sseStream) sendError(message string) error {
 func (s *sseStream) sendOperationError(err error) error {
 	if errors.Is(err, platform.ErrPackageConfirmationRequired) {
 		return s.sendProgress(progressPayload{
-			Step:    "error",
-			Code:    "package_confirmation_required",
-			Message: err.Error(),
+			Step:        "error",
+			Code:        "package_confirmation_required",
+			PackageRisk: platform.PackageRiskFromError(err),
+			Message:     err.Error(),
 		})
 	}
 	return s.sendError(err.Error())

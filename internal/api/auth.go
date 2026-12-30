@@ -49,11 +49,23 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// fnOS nginx forwards Host with $host, dropping the external port.
 			// A token fetched from this origin also covers plain HTTP browsers
 			// without Fetch Metadata. Hostname alone cannot distinguish ports.
+			if len(r.Header.Values("Origin")) > 1 || len(r.Header.Values("Sec-Fetch-Site")) > 1 {
+				writeAPIError(w, http.StatusForbidden, "不允许跨站操作")
+				return
+			}
 			if s.gatewayMode && err == nil {
 				requestURL := url.URL{Host: r.Host}
-				sameHost = strings.EqualFold(u.Hostname(), requestURL.Hostname()) &&
-					(r.Header.Get("Sec-Fetch-Site") == "same-origin" ||
-						(s.gatewayCSRFToken != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-FNOS-CSRF-Token")), []byte(s.gatewayCSRFToken)) == 1))
+				sameOrigin := r.Header.Get("Sec-Fetch-Site") == "same-origin"
+				validToken := s.gatewayCSRFToken != "" && len(r.Header.Values("X-FNOS-CSRF-Token")) == 1 &&
+					subtle.ConstantTimeCompare([]byte(r.Header.Get("X-FNOS-CSRF-Token")), []byte(s.gatewayCSRFToken)) == 1
+				sameHost = strings.EqualFold(u.Hostname(), requestURL.Hostname()) && (sameOrigin || validToken)
+				// FN Connect can replace Host with an internal NAS address. Require
+				// both browser and token evidence plus a same-origin store page.
+				if !sameHost && sameOrigin && validToken && u.Scheme == "https" && u.Hostname() != "" {
+					ref, refErr := url.Parse(r.Referer())
+					sameHost = refErr == nil && ref.User == nil && ref.Scheme == u.Scheme &&
+						strings.EqualFold(ref.Host, u.Host) && strings.HasPrefix(ref.EscapedPath(), gatewayPrefix+"/")
+				}
 			}
 			if r.Header.Get("Sec-Fetch-Site") == "cross-site" || (origin != "" && (err != nil || !sameHost || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https"))) {
 				writeAPIError(w, http.StatusForbidden, "不允许跨站操作")

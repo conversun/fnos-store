@@ -105,6 +105,10 @@ func (d *Downloader) Download(ctx context.Context, req DownloadRequest, progress
 
 	var lastErr error
 	for _, url := range urls {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+
 		// A unique temp file per attempt: the deterministic finalPath+".tmp"
 		// let any second actor (OS /tmp reaper, stale cleanup, retry) delete
 		// the in-flight file under os.Rename (conversun/fnos-apps#245). The
@@ -125,6 +129,11 @@ func (d *Downloader) Download(ctx context.Context, req DownloadRequest, progress
 			continue
 		}
 
+		if err := ctx.Err(); err != nil {
+			_ = os.Remove(tmpPath)
+			return "", err
+		}
+
 		if err := os.Rename(tmpPath, finalPath); err != nil {
 			_ = os.Remove(tmpPath)
 			return "", fmt.Errorf("rename %q to %q: %w", tmpPath, finalPath, err)
@@ -132,9 +141,6 @@ func (d *Downloader) Download(ctx context.Context, req DownloadRequest, progress
 		return finalPath, nil
 	}
 
-	if lastErr == nil {
-		lastErr = errors.New("download failed")
-	}
 	return "", lastErr
 }
 
@@ -151,6 +157,9 @@ func (d *Downloader) downloadFromURL(ctx context.Context, url, dstPath string, p
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusNotFound {
+			return fmt.Errorf("download %q: %s。请在商店检查更新，并确认该版本提供当前架构的安装包", url, resp.Status)
+		}
 		return fmt.Errorf("download %q: %s", url, resp.Status)
 	}
 
@@ -186,21 +195,30 @@ func (d *Downloader) downloadFromURL(ctx context.Context, url, dstPath string, p
 		return err
 	}
 
-	if err := validateFpk(dstPath); err != nil {
-		return err
-	}
-	return nil
+	return validateFpk(ctx, dstPath)
 }
 
-// validateFpk proves the downloaded bytes are an fpk: a gzip stream wrapping
-// a tar whose root carries a manifest entry.
+type validationReader struct {
+	ctx context.Context
+	src io.Reader
+}
+
+func (r validationReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.src.Read(p)
+}
+
+// validateFpk checks the complete gzip stream and its tar archive for a
+// root manifest and corruption, including corruption after the manifest.
 //
 // Size alone cannot be the gate in either direction. Docker-mode fpks ship
 // no binaries and legitimately land under 10 KiB (astrbot 4.27.4 is 8483
 // bytes, conversun/fnos-apps#284), while a mirror answering 200 with a
 // full-size HTML error page defeats any size floor. Archive structure is
 // the actual contract the installer relies on.
-func validateFpk(path string) error {
+func validateFpk(ctx context.Context, path string) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -213,19 +231,31 @@ func validateFpk(path string) error {
 	}
 	defer gz.Close()
 
-	tr := tar.NewReader(gz)
+	reader := validationReader{ctx, gz}
+	tr := tar.NewReader(reader)
+	hasManifest := false
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
-			return errors.New("downloaded fpk has no manifest entry — likely corrupted or an error page")
+			break
 		}
 		if err != nil {
-			return fmt.Errorf("downloaded fpk is truncated: %w", err)
+			return fmt.Errorf("downloaded fpk is truncated or corrupt: %w", err)
 		}
-		if filepath.Base(hdr.Name) == "manifest" {
-			return nil
+		if hdr.Typeflag == tar.TypeReg && (hdr.Name == "manifest" || hdr.Name == "./manifest") {
+			hasManifest = true
 		}
 	}
+
+	// The tar EOF marker can come before the end of the gzip stream.
+	// Reading through gzip EOF checks its trailer, including the checksum.
+	if _, err := io.Copy(io.Discard, reader); err != nil {
+		return fmt.Errorf("downloaded fpk is truncated or corrupt: %w", err)
+	}
+	if !hasManifest {
+		return errors.New("downloaded fpk has no regular root manifest")
+	}
+	return nil
 }
 
 func checkTmpSpace(tmpDir string) error {

@@ -102,6 +102,7 @@ func (f catalogFetcher) fetch(ctx context.Context, url string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("创建请求失败：%w", err)
 	}
+	req.Header.Set("Cache-Control", "no-cache")
 
 	resp, err := f.client.Do(req)
 	if err != nil {

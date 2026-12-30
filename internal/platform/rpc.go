@@ -123,8 +123,12 @@ func daemonCall(ctx context.Context, path string, body any, out any) error {
 	if err := json.NewDecoder(resp.Body).Decode(&env); err != nil {
 		return fmt.Errorf("decode %s response: %w", path, err)
 	}
-	if env.Code != 0 {
-		return &DaemonError{Path: path, Code: env.Code, Msg: env.Msg}
+	switch env.Code {
+	case 0:
+	case daemonCodePackageConfirmation:
+		return ErrPackageConfirmationRequired
+	default:
+		return &DaemonError{Path: path, Code: env.Code, Msg: redactPackageFingerprint(env.Msg)}
 	}
 	if out != nil && len(env.Data) > 0 {
 		if err := json.Unmarshal(env.Data, out); err != nil {
@@ -163,10 +167,11 @@ func (e *DaemonError) Error() string {
 
 // Daemon error codes worth naming.
 const (
-	daemonCodeValidation       = 10030 // malformed request
-	daemonCodeTransientTimeout = 10050 // daemon-internal timeout, e.g. "failed to get volume info: TRPC read timeout" — the next poll typically succeeds
-	daemonCodePackageMissing   = 10100 // package not staged
-	daemonCodeWizardRequired   = 19000 // a required wizard field was not supplied
+	daemonCodeValidation          = 10030 // malformed request
+	daemonCodeTransientTimeout    = 10050 // daemon-internal timeout, e.g. "failed to get volume info: TRPC read timeout" — the next poll typically succeeds
+	daemonCodePackageMissing      = 10100 // package not staged
+	daemonCodePackageConfirmation = 10900 // package signature confirmation rejected or required
+	daemonCodeWizardRequired      = 19000 // a required wizard field was not supplied
 )
 
 // maxConsecutiveTransientPolls bounds how many transient status-poll errors
@@ -253,7 +258,7 @@ func (a *LinuxAppCenter) StageFpk(ctx context.Context, fpkPath string) (*StagedP
 			}, nil
 		}
 		if st.Status != daemonStatusRunning {
-			return nil, fmt.Errorf("暂存安装包失败: 状态 %d %s", st.Status, st.Message)
+			return nil, fmt.Errorf("暂存安装包失败: 状态 %d %s", st.Status, redactPackageFingerprint(st.Message))
 		}
 		select {
 		case <-ctx.Done():
@@ -298,7 +303,7 @@ type packageDependency struct {
 }
 
 type infoResponse struct {
-	WizardInfo wizardInfo `json:"wizardInfo"`
+	WizardInfo *wizardInfo `json:"wizardInfo"`
 	Constraint struct {
 		SystemVersionMatch *bool               `json:"isSystemVersionMatch"`
 		OSMinVersion       string              `json:"osMinVersion"`
@@ -306,11 +311,7 @@ type infoResponse struct {
 		DependencyApps     []packageDependency `json:"dependencyApps"`
 	} `json:"constraint"`
 	// Observed on fnOS 1.2.1202. Older daemons omit packageVerification.
-	PackageVerification struct {
-		RequiresConfirmation bool   `json:"requiresConfirmation"`
-		Status               string `json:"status"`
-		Reason               string `json:"reason"`
-	} `json:"packageVerification"`
+	PackageVerification json.RawMessage `json:"packageVerification"`
 }
 
 func stagedPackageInfo(ctx context.Context, staged *StagedPackage) (infoResponse, error) {
@@ -326,10 +327,13 @@ func stagedPackageInfo(ctx context.Context, staged *StagedPackage) (infoResponse
 		"packageType": staged.PackageType,
 		"language":    "zh-CN",
 	}, &info)
+	if err == nil && info.WizardInfo == nil {
+		err = errors.New("app center 未返回有效的安装包信息")
+	}
 	return info, err
 }
 
-func (info infoResponse) preflightError() error {
+func (info infoResponse) constraintError() error {
 	if constraint := info.Constraint; constraint.SystemVersionMatch != nil && !*constraint.SystemVersionMatch {
 		message := "当前 fnOS 版本与此安装包不兼容"
 		switch min, max := constraint.OSMinVersion, constraint.OSMaxVersion; {
@@ -343,16 +347,48 @@ func (info infoResponse) preflightError() error {
 		return errors.New(message + "。请选择与当前系统兼容的安装包，或更新 fnOS 后重试")
 	}
 
-	if err := dependencyPreflightError(info.Constraint.DependencyApps); err != nil {
-		return err
+	return dependencyPreflightError(info.Constraint.DependencyApps)
+}
+
+const packageFingerprintLength = 64
+
+var packageFingerprintPattern = regexp.MustCompile(`[0-9a-f]{64}`)
+
+func redactPackageFingerprint(message string) string {
+	return packageFingerprintPattern.ReplaceAllString(message, "[已隐藏]")
+}
+
+func (info infoResponse) signatureConfirmation(staged *StagedPackage, confirmation packageConfirmation) (string, error) {
+	var verification struct {
+		RequiresConfirmation *bool  `json:"requiresConfirmation"`
+		Status               string `json:"status"`
+		Reason               string `json:"reason"`
+		Fingerprint          string `json:"fingerprint"`
 	}
-	if verification := info.PackageVerification; verification.RequiresConfirmation {
-		if verification.Status == "unsigned" || verification.Reason == "signature_missing" {
-			return fmt.Errorf("安装包未签名：%w", ErrPackageConfirmationRequired)
-		}
-		return ErrPackageConfirmationRequired
+	if err := json.Unmarshal(info.PackageVerification, &verification); err != nil || verification.RequiresConfirmation == nil {
+		return "", ErrPackageConfirmationRequired
 	}
-	return nil
+	if verification.Status == "verified" && !*verification.RequiresConfirmation &&
+		verification.Reason != "signature_missing" && confirmation.fingerprint == "" {
+		return "", nil
+	}
+	if verification.Status != "unsigned" {
+		return "", ErrPackageConfirmationRequired
+	}
+	if !*verification.RequiresConfirmation || verification.Reason != "signature_missing" ||
+		len(verification.Fingerprint) != packageFingerprintLength || !packageFingerprintPattern.MatchString(verification.Fingerprint) {
+		return "", fmt.Errorf("安装包未签名：%w", ErrPackageConfirmationRequired)
+	}
+	if verification.Fingerprint == confirmation.fingerprint {
+		return verification.Fingerprint, nil
+	}
+	return "", &packageRiskError{risk: PackageRisk{
+		Fingerprint: verification.Fingerprint,
+		Status:      verification.Status,
+		Reason:      verification.Reason,
+		AppName:     staged.AppName,
+		Version:     staged.Version,
+	}}
 }
 
 var dependencyAppNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
@@ -423,40 +459,76 @@ func (a *LinuxAppCenter) packageInstallType(w wizardInfo, appname string, instal
 	return installedType, nil
 }
 
+type packagePreflightResult struct {
+	installType           string
+	dataVolume            int
+	signatureConfirmation string
+}
+
 // packagePreflight validates the staged package and resolves the data volume
 // that an update must preserve. The caller supplies the volume for a fresh install.
-func (a *LinuxAppCenter) packagePreflight(staged *StagedPackage, info infoResponse) (installType string, dataVolume int, err error) {
-	if err := info.preflightError(); err != nil {
-		return "", 0, err
-	}
+func (a *LinuxAppCenter) packagePreflight(ctx context.Context, staged *StagedPackage, info infoResponse) (result packagePreflightResult, err error) {
+	confirmation, hasConfirmation := ctx.Value(packageConfirmationKey{}).(packageConfirmation)
 	w := info.WizardInfo
-	installType, err = a.packageInstallType(w, staged.AppName, staged.Installed)
-	if err != nil || !staged.Installed {
-		return installType, 0, err
+	if (hasConfirmation && confirmation.appName != staged.AppName) || (w.AppName != "" && w.AppName != staged.AppName) {
+		return result, errors.New("安装包与请求的应用不一致，已中止操作")
 	}
+	if err := info.constraintError(); err != nil {
+		return result, err
+	}
+	result.installType, err = a.packageInstallType(*w, staged.AppName, staged.Installed)
+	if err != nil {
+		return result, err
+	}
+	if staged.Installed {
+		result.dataVolume, err = a.upgradeDataVolume(staged.AppName, result.installType, w.InstalledVolumeID)
+		if err != nil {
+			return result, err
+		}
+	}
+	if len(info.PackageVerification) == 0 {
+		if confirmation.fingerprint != "" || RequiresPackageVerification(a.platformVersion()) {
+			return result, ErrPackageConfirmationRequired
+		}
+		return result, nil
+	}
+	result.signatureConfirmation, err = info.signatureConfirmation(staged, confirmation)
+	return result, err
+}
 
+func (a *LinuxAppCenter) upgradeDataVolume(appName, installType string, installedVolumeID *int) (int, error) {
 	// A positive ID on an installed root app is its data-volume association.
 	// An explicit zero means the daemon reported the system volume, so recover
 	// the data association from the existing app's on-disk layout.
-	if w.InstalledVolumeID != nil {
-		switch id := *w.InstalledVolumeID; {
+	if installedVolumeID != nil {
+		switch id := *installedVolumeID; {
 		case id > 0:
-			return installType, id, nil
+			return id, nil
 		case id == 0 && installType == "root":
-			volume, found, err := a.AppInstallVolume(staged.AppName)
+			volume, found, err := a.AppInstallVolume(appName)
 			if err == nil && found && volume > 0 {
-				return installType, volume, nil
+				return volume, nil
 			}
 		}
 	}
-	return "", 0, fmt.Errorf("无法确定 %s 当前的数据存储卷，已中止升级以保护现有数据。请检查原存储卷是否已挂载，或在系统应用中心检查更新", staged.AppName)
+	return 0, fmt.Errorf("无法确定 %s 当前的数据存储卷，已中止升级以保护现有数据。请检查原存储卷是否已挂载，或在系统应用中心检查更新", appName)
 }
 
-func installVolumeID(installType string, dataVolume int) int {
-	if installType == "root" {
-		return 0
+func (result packagePreflightResult) systemParameters() map[string]any {
+	installVolume := result.dataVolume
+	if result.installType == "root" {
+		installVolume = 0
 	}
-	return dataVolume
+	parameters := map[string]any{
+		"agreedToProtocol": true,
+		"installVolumeID":  installVolume,
+		"dataVolumeId":     result.dataVolume,
+		"immediateStart":   false,
+	}
+	if result.signatureConfirmation != "" {
+		parameters["signatureConfirmation"] = result.signatureConfirmation
+	}
+	return parameters
 }
 
 // UpgradeFpk upgrades an ALREADY-INSTALLED app in place, preserving its data.
@@ -479,7 +551,7 @@ func (a *LinuxAppCenter) UpgradeFpk(ctx context.Context, fpkPath string, params 
 		removeStagedPackage(staged.Path)
 		return fmt.Errorf("升级前检查失败: %w", err)
 	}
-	installType, dataVolume, err := a.packagePreflight(staged, info)
+	preflight, err := a.packagePreflight(ctx, staged, info)
 	if err != nil {
 		removeStagedPackage(staged.Path)
 		return err
@@ -492,21 +564,22 @@ func (a *LinuxAppCenter) UpgradeFpk(ctx context.Context, fpkPath string, params 
 		TaskID string `json:"taskId"`
 	}
 	if err := daemonCall(ctx, routeUpdateTask, map[string]any{
-		"appName":       staged.AppName,
-		"updateVersion": staged.Version,
-		"packageType":   staged.PackageType,
-		"systemParameters": map[string]any{
-			"agreedToProtocol": true,
-			"installVolumeID":  installVolumeID(installType, dataVolume),
-			"dataVolumeId":     dataVolume,
-			"immediateStart":   false,
-		},
+		"appName":          staged.AppName,
+		"updateVersion":    staged.Version,
+		"packageType":      staged.PackageType,
+		"systemParameters": preflight.systemParameters(),
 		"customParameters": params,
 		"language":         "zh-CN",
 	}, &task); err != nil {
+		if errors.Is(err, ErrPackageConfirmationRequired) {
+			removeStagedPackage(staged.Path)
+		}
 		return fmt.Errorf("升级失败: %w", err)
 	}
 	if err := a.waitTask(ctx, task.TaskID, "升级", a.verifyAppAtVersion(staged.AppName, staged.Version)); err != nil {
+		if errors.Is(err, ErrPackageConfirmationRequired) {
+			removeStagedPackage(staged.Path)
+		}
 		return err
 	}
 	// Reap the daemon's unpacked copy only once the task is DEFINITIVELY done.
@@ -657,6 +730,9 @@ func (a *LinuxAppCenter) waitTask(ctx context.Context, taskID, what string, veri
 		var st taskStatus
 		err := daemonCall(ctx, routeCommonStatus, map[string]any{"taskId": taskID}, &st)
 		if err != nil {
+			if errors.Is(err, ErrPackageConfirmationRequired) {
+				return err
+			}
 			if ctx.Err() != nil {
 				return fmt.Errorf("%w: %s过程中断开了与 app center 的连接", ErrTaskOutcomeUnknown, what)
 			}
@@ -680,6 +756,8 @@ func (a *LinuxAppCenter) waitTask(ctx context.Context, taskID, what string, veri
 		switch st.Status {
 		case daemonStatusSuccess:
 			return nil
+		case daemonCodePackageConfirmation:
+			return ErrPackageConfirmationRequired
 		case daemonStatusRunning:
 			sawRunning = true
 			lastRunningProgress = st.Progress
@@ -694,11 +772,12 @@ func (a *LinuxAppCenter) waitTask(ctx context.Context, taskID, what string, veri
 				var ok bool
 				ok, evidence = verify()
 				if ok {
-					log.Printf("waitTask: %s task %s unknown to daemon; final state confirms completion: %s", what, taskID, evidence)
+					log.Printf("waitTask: %s task %s unknown to daemon; final state confirms completion: %s", what,
+						redactPackageFingerprint(taskID), redactPackageFingerprint(evidence))
 					return nil
 				}
 			}
-			detail := fmt.Sprintf("任务 ID %q，最近轮询状态码 %d", taskID, st.Status)
+			detail := fmt.Sprintf("任务 ID %q，最近轮询状态码 %d", redactPackageFingerprint(taskID), st.Status)
 			switch {
 			case lastRunningProgress != nil:
 				detail += fmt.Sprintf("，最近一次运行进度 %g", *lastRunningProgress)
@@ -709,7 +788,7 @@ func (a *LinuxAppCenter) waitTask(ctx context.Context, taskID, what string, veri
 			}
 			log.Printf("waitTask: %s任务结果无法确认（%s）", what, detail)
 			if evidence != "" {
-				detail += "，已装列表核对结果：" + evidence
+				detail += "，已装列表核对结果：" + redactPackageFingerprint(evidence)
 			}
 			return fmt.Errorf("%w: app center 已不再持有该%s任务（%s）", ErrTaskOutcomeUnknown, what, detail)
 		default:
@@ -717,7 +796,7 @@ func (a *LinuxAppCenter) waitTask(ctx context.Context, taskID, what string, veri
 			if detail == "" {
 				detail = st.OutputText
 			}
-			return fmt.Errorf("%s失败: 状态 %d %s", what, st.Status, detail)
+			return fmt.Errorf("%s失败: 状态 %d %s", what, st.Status, redactPackageFingerprint(detail))
 		}
 		if err := sleepCtx(ctx, taskPollInterval); err != nil {
 			return fmt.Errorf("%w: %s过程中断开了与 app center 的连接", ErrTaskOutcomeUnknown, what)
@@ -743,11 +822,11 @@ func removeStagedPackage(p string) {
 	if !filepath.IsAbs(clean) ||
 		!strings.HasSuffix(clean, stagedDirSuffix) ||
 		filepath.Base(filepath.Dir(clean)) != stagedDirParent {
-		log.Printf("removeStagedPackage: refusing to remove unexpected path %q", p)
+		log.Printf("removeStagedPackage: refusing to remove unexpected path %q", redactPackageFingerprint(p))
 		return
 	}
 	if err := os.RemoveAll(clean); err != nil {
-		log.Printf("removeStagedPackage: %s: %v", clean, err)
+		log.Printf("removeStagedPackage: %s: %s", redactPackageFingerprint(clean), redactPackageFingerprint(err.Error()))
 	}
 }
 
@@ -821,12 +900,12 @@ func (a *LinuxAppCenter) FetchWizard(ctx context.Context, fpkPath string) (*AppW
 	if err != nil {
 		return nil, fmt.Errorf("读取安装向导失败: %w", err)
 	}
-	w := info.WizardInfo
+	w := *info.WizardInfo
 	volume := 0
 	if w.InstalledVolumeID != nil {
 		volume = *w.InstalledVolumeID
 	}
-	_, _, preflightErr := a.packagePreflight(staged, info)
+	_, preflightErr := a.packagePreflight(ctx, staged, info)
 	requiresConfirmation := errors.Is(preflightErr, ErrPackageConfirmationRequired)
 	if preflightErr != nil && !requiresConfirmation {
 		// Let the install flow surface the blocker over SSE instead of opening
@@ -841,6 +920,7 @@ func (a *LinuxAppCenter) FetchWizard(ctx context.Context, fpkPath string) (*AppW
 		Content:                     w.WizardContent,
 		InstallVolumeID:             volume,
 		RequiresPackageConfirmation: requiresConfirmation,
+		PackageRisk:                 PackageRiskFromError(preflightErr),
 		preflightErr:                preflightErr,
 	}, nil
 }
@@ -873,11 +953,12 @@ func (a *LinuxAppCenter) InstallFpkWithWizard(ctx context.Context, fpkPath strin
 		removeStagedPackage(staged.Path)
 		return fmt.Errorf("安装前检查失败: %w", err)
 	}
-	installType, _, err := a.packagePreflight(staged, info)
+	preflight, err := a.packagePreflight(ctx, staged, info)
 	if err != nil {
 		removeStagedPackage(staged.Path)
 		return err
 	}
+	preflight.dataVolume = dataVolume
 	if params == nil {
 		params = []WizardParam{}
 	}
@@ -886,21 +967,22 @@ func (a *LinuxAppCenter) InstallFpkWithWizard(ctx context.Context, fpkPath strin
 		TaskID string `json:"taskId"`
 	}
 	if err := daemonCall(ctx, routeInstallTask, map[string]any{
-		"appName":     staged.AppName,
-		"version":     staged.Version,
-		"packageType": staged.PackageType,
-		"systemParameters": map[string]any{
-			"agreedToProtocol": true,
-			"installVolumeID":  installVolumeID(installType, dataVolume),
-			"dataVolumeId":     dataVolume,
-			"immediateStart":   false,
-		},
+		"appName":          staged.AppName,
+		"version":          staged.Version,
+		"packageType":      staged.PackageType,
+		"systemParameters": preflight.systemParameters(),
 		"customParameters": params,
 		"language":         "zh-CN",
 	}, &task); err != nil {
+		if errors.Is(err, ErrPackageConfirmationRequired) {
+			removeStagedPackage(staged.Path)
+		}
 		return fmt.Errorf("安装失败: %w", err)
 	}
 	if err := a.waitTask(ctx, task.TaskID, "安装", a.verifyAppRegistered(staged.AppName)); err != nil {
+		if errors.Is(err, ErrPackageConfirmationRequired) {
+			removeStagedPackage(staged.Path)
+		}
 		return err
 	}
 	removeStagedPackage(staged.Path)

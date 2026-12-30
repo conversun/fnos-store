@@ -46,6 +46,43 @@ func TestGatewayCSRFWithPortStrippedHost(t *testing.T) {
 	}
 }
 
+func TestGatewayRewrittenHost(t *testing.T) {
+	const origin = "https://device.fnos.net"
+	const page = origin + gatewayPrefix + "/"
+	for _, tc := range []struct {
+		name, site, token, ref string
+		want                   int
+	}{
+		{"FN Connect", "same-origin", "valid", page, 204},
+		{"stale token", "same-origin", "stale", page, 403},
+		{"no referrer", "same-origin", "valid", "", 403},
+		{"wrong port", "same-origin", "valid", origin + ":5667" + gatewayPrefix + "/", 403},
+		{"other app", "same-origin", "valid", origin + "/app/other/", 403},
+		{"cross site", "cross-site", "valid", page, 403},
+		{"same site", "same-site", "valid", page, 403},
+		{"missing metadata", "", "valid", page, 403},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &Server{Mux: http.NewServeMux(), gatewayMode: true, gatewayCSRFToken: "valid"}
+			s.Mux.HandleFunc("POST /api/mirrors/check", func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusNoContent)
+			})
+			r := httptest.NewRequest("POST", "http://nas.local"+gatewayPrefix+"/api/mirrors/check?type=docker", nil)
+			r.Header.Set("X-Trim-Userid", "1000")
+			r.Header.Set("X-Trim-Isadmin", "true")
+			r.Header.Set("Origin", origin)
+			r.Header.Set("Referer", tc.ref)
+			r.Header.Set("Sec-Fetch-Site", tc.site)
+			r.Header.Set("X-FNOS-CSRF-Token", tc.token)
+			w := httptest.NewRecorder()
+			s.ServeHTTP(w, r)
+			if w.Code != tc.want {
+				t.Fatalf("status=%d want=%d", w.Code, tc.want)
+			}
+		})
+	}
+}
+
 func TestGatewayCSRFTokenEndpoint(t *testing.T) {
 	s := &Server{Mux: http.NewServeMux(), gatewayMode: true, gatewayCSRFToken: "endpoint-token"}
 	s.routes()

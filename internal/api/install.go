@@ -1,12 +1,23 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 
 	"fnos-store/internal/core"
 	"fnos-store/internal/platform"
 )
+
+// A decision applies only to this POST. The platform rechecks the app ID and
+// the daemon's fingerprint on every staging pass, including the final one.
+func packageOperationContext(r *http.Request, appname string) context.Context {
+	values := r.Header.Values("X-FNOS-Package-Confirmation")
+	if len(values) != 1 || len(values[0]) != 64 {
+		return platform.WithPackageConfirmation(r.Context(), appname, "")
+	}
+	return platform.WithPackageConfirmation(r.Context(), appname, values[0])
+}
 
 func (s *Server) handleInstall(w http.ResponseWriter, r *http.Request) {
 	appname := r.PathValue("appname")
@@ -64,7 +75,7 @@ func (s *Server) runInstallLikeOperation(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
-	s.pipeline.runStandard(r.Context(), stream, opName, app, params, s.refreshRegistry)
+	s.pipeline.runStandard(packageOperationContext(r, appname), stream, opName, app, params, s.refreshRegistry)
 }
 
 func (s *Server) runSelfUpdate(w http.ResponseWriter, r *http.Request, app core.AppInfo) {
@@ -80,5 +91,5 @@ func (s *Server) runSelfUpdate(w http.ResponseWriter, r *http.Request, app core.
 		return
 	}
 
-	s.pipeline.runSelfUpdate(r.Context(), stream, app)
+	s.pipeline.runSelfUpdate(packageOperationContext(r, s.storeApp), stream, app)
 }

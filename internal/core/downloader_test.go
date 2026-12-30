@@ -5,10 +5,12 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -18,15 +20,25 @@ import (
 // not size — docker-mode fpks legitimately ship under 10 KiB.
 func fpkBody(t *testing.T) []byte {
 	t.Helper()
+	return fpkWithManifest(t, "appname = demo\n")
+}
+
+func fpkWithManifest(t *testing.T, manifest string) []byte {
+	t.Helper()
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
-	hdr := &tar.Header{Name: "manifest", Mode: 0o644, Size: int64(len("appname = demo\n"))}
-	if err := tw.WriteHeader(hdr); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tw.Write([]byte("appname = demo\n")); err != nil {
-		t.Fatal(err)
+	for _, file := range []struct{ name, body string }{
+		{"manifest", manifest},
+		{"app.tgz", "package payload"},
+	} {
+		hdr := &tar.Header{Name: file.name, Mode: 0o644, Size: int64(len(file.body))}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(file.body)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := tw.Close(); err != nil {
 		t.Fatal(err)
@@ -101,7 +113,8 @@ func TestSequentialDownloadsDoNotCollide(t *testing.T) {
 	// Given two versions of the same fpk served back to back
 	dir := t.TempDir()
 	first := serveBody(t, fpkBody(t))
-	second := serveBody(t, append(fpkBody(t), "v2"...))
+	secondBody := fpkWithManifest(t, "appname = demo\nversion = 2\n")
+	second := serveBody(t, secondBody)
 	d := NewDownloader(dir)
 
 	// When both are downloaded under the same final name
@@ -116,8 +129,11 @@ func TestSequentialDownloadsDoNotCollide(t *testing.T) {
 	}
 
 	// Then the final file holds the second payload and no temp files remain
-	got, _ := os.ReadFile(finalPath)
-	if !bytes.HasSuffix(got, []byte("v2")) {
+	got, err := os.ReadFile(finalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, secondBody) {
 		t.Errorf("final file does not hold the second download's payload")
 	}
 	if left := tmpFilesIn(t, dir); len(left) != 0 {
@@ -242,5 +258,95 @@ func TestDownloadFallsBackAfterCorruptBody(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(finalPath); len(got) == 0 {
 		t.Error("final fpk is empty")
+	}
+}
+
+func TestDownloadFallsBackAfterCorruptionBeyondManifest(t *testing.T) {
+	body := fpkBody(t)
+	badChecksum := bytes.Clone(body)
+	badChecksum[len(badChecksum)-8] ^= 1
+
+	// Recompress an archive cut within an entry after the manifest, so
+	// its gzip checksum is valid but the tar entry is incomplete.
+	gz, err := gzip.NewReader(bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var truncatedTar bytes.Buffer
+	w := gzip.NewWriter(&truncatedTar)
+	const bytesThroughSecondHeader = 3 * 512
+	if _, err := io.CopyN(w, gz, bytesThroughSecondHeader+1); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		body []byte
+	}{
+		{"truncated gzip trailer", body[:len(body)-8]},
+		{"bad gzip checksum", badChecksum},
+		{"truncated tar entry", truncatedTar.Bytes()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const asset = "/emby/v4.10.3.0-r1/embyserver_4.10.3.0-r1_arm.fpk"
+			dir := t.TempDir()
+			mirror := serveBody(t, tc.body) // HTTP 200 with the actual body length
+			direct := serveBody(t, body)
+			d := NewDownloader(dir)
+			finalPath, err := d.Download(t.Context(), DownloadRequest{
+				URLs:     []string{mirror.URL + asset, direct.URL + asset},
+				FileName: filepath.Base(asset),
+				AppName:  "embyserver",
+			}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(finalPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, body) {
+				t.Fatal("download published the corrupt mirror response")
+			}
+			if left := tmpFilesIn(t, dir); len(left) != 0 {
+				t.Errorf("temp files left behind: %v", left)
+			}
+		})
+	}
+}
+
+func TestDownloadMissingAssetKeepsRequestedURL(t *testing.T) {
+	const asset = "/homeassistant/v2026.12.2/homeassistant_2026.12.2_arm.fpk"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != asset {
+			t.Errorf("requested %s, want %s", r.URL.Path, asset)
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	d := NewDownloader(dir)
+	finalPath, err := d.Download(t.Context(), DownloadRequest{
+		URLs:     []string{srv.URL + asset},
+		FileName: filepath.Base(asset),
+		AppName:  "homeassistant",
+	}, nil)
+	if finalPath != "" || err == nil {
+		t.Fatalf("Download returned %q, %v, want missing asset error", finalPath, err)
+	}
+	for _, want := range []string{srv.URL + asset, "404 Not Found", "检查更新"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not contain %q", err, want)
+		}
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Errorf("download directory contains %v, read error %v", entries, err)
 	}
 }

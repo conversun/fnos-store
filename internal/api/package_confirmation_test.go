@@ -5,11 +5,13 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -81,6 +83,58 @@ func TestSelfUpdateStopsBeforeRestartWhenPackageNeedsConfirmation(t *testing.T) 
 	if strings.Contains(body, `"step":"self_update"`) || stub.nUpgradeFpk != 0 {
 		t.Fatalf("started an update despite pending confirmation: %s", body)
 	}
+}
+
+func TestPackageRiskIsBoundToOnePost(t *testing.T) {
+	const header = "X-FNOS-Package-Confirmation"
+	fp := strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		name     string
+		headers  []string
+		accepted bool
+	}{
+		{"missing", nil, false},
+		{"explicit", []string{fp}, true},
+		{"ambiguous", []string{fp, fp}, false},
+		{"malformed", []string{"yes"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest("POST", "/?signatureConfirmation="+fp, nil)
+			for _, value := range tc.headers {
+				r.Header.Add(header, value)
+			}
+			expected := ""
+			if tc.accepted {
+				expected = fp
+			}
+			got := packageOperationContext(r, "demo")
+			want := platform.WithPackageConfirmation(r.Context(), "demo", expected)
+			if !reflect.DeepEqual(got, want) {
+				t.Fatal("unexpected package confirmation context")
+			}
+		})
+	}
+}
+
+func TestSelfUpdateReportsCurrentPackageRisk(t *testing.T) {
+	risk := &platform.PackageRisk{AppName: "demo", Version: "1.0.0", Fingerprint: strings.Repeat("a", 64), Status: "unsigned", Reason: "signature_missing"}
+	stub := &stubAppCenter{wizard: &platform.AppWizard{RequiresPackageConfirmation: true, PackageRisk: risk}}
+	p, app, stream, recorder := confirmationTestPipeline(t, stub)
+	p.runSelfUpdate(context.Background(), stream, app)
+	for _, line := range strings.Split(recorder.Body.String(), "\n") {
+		if !strings.HasPrefix(line, "data: ") {
+			continue
+		}
+		var event progressPayload
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &event); err != nil {
+			t.Fatal(err)
+		}
+		if event.Code == "package_confirmation_required" && reflect.DeepEqual(event.PackageRisk, risk) &&
+			!strings.Contains(event.Message, risk.Fingerprint) && stub.nUpgradeFpk == 0 {
+			return
+		}
+	}
+	t.Fatal("expected a structured package confirmation before self-update")
 }
 
 type stagedWizardAppCenter struct {

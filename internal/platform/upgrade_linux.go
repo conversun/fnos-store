@@ -10,6 +10,19 @@ import (
 // fnosVersionPath is where fnOS records its build, e.g. "1.2.0203".
 const fnosVersionPath = "/usr/trim/etc/version"
 
+func (a *LinuxAppCenter) platformVersion() string {
+	path := a.versionPath
+	if path == "" {
+		path = fnosVersionPath
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// Package verification is expected from fnOS 1.2.1202 onward.
 // UpgradeCapability reports whether this system can update an installed app
 // without destroying it.
 //
@@ -29,10 +42,7 @@ const fnosVersionPath = "/usr/trim/etc/version"
 // version string. If we cannot, refuse rather than fall back to the destroyer
 // (conversun/fnos-apps#189).
 func (a *LinuxAppCenter) UpgradeCapability() UpgradeCapability {
-	version := ""
-	if b, err := os.ReadFile(fnosVersionPath); err == nil {
-		version = strings.TrimSpace(string(b))
-	}
+	version := a.platformVersion()
 
 	if a.DaemonUpgradeAvailable() {
 		return UpgradeCapability{Allowed: true, PlatformVersion: version}

@@ -1,13 +1,80 @@
 package platform
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
+	"strings"
 )
+
+// Only a known older system may use a channel without signature preflight.
+func RequiresPackageVerification(version string) bool {
+	parts := strings.Split(version, ".")
+	if len(parts) != 3 {
+		return true
+	}
+	var v [3]uint64
+	for i, part := range parts {
+		n, err := strconv.ParseUint(part, 10, 32)
+		if err != nil {
+			return true
+		}
+		v[i] = n
+	}
+	return v[0] > 1 || (v[0] == 1 && (v[1] > 2 || (v[1] == 2 && v[2] >= 1202)))
+}
 
 // ErrPackageConfirmationRequired marks a package the system App Center requires
 // the user to confirm before installing or upgrading.
 var ErrPackageConfirmationRequired = errors.New("请在系统应用中心手动确认安装包签名。升级时请使用更新功能以保留现有应用数据")
+
+// PackageRisk identifies an unsigned package that supports explicit confirmation.
+type PackageRisk struct {
+	Fingerprint string `json:"fingerprint"`
+	Status      string `json:"status"`
+	Reason      string `json:"reason"`
+	AppName     string `json:"appname"`
+	Version     string `json:"version"`
+}
+
+type packageConfirmationKey struct{}
+
+type packageConfirmation struct {
+	appName     string
+	fingerprint string
+}
+
+// WithPackageConfirmation binds package operations to the requested app.
+// An empty fingerprint binds the app without granting signature consent.
+func WithPackageConfirmation(ctx context.Context, appname, fingerprint string) context.Context {
+	return context.WithValue(ctx, packageConfirmationKey{}, packageConfirmation{
+		appName: appname, fingerprint: fingerprint,
+	})
+}
+
+type packageRiskError struct {
+	risk PackageRisk
+}
+
+func (e *packageRiskError) Error() string {
+	return "安装包未签名，请确认是否继续"
+}
+
+func (e *packageRiskError) Unwrap() error {
+	return ErrPackageConfirmationRequired
+}
+
+// PackageRiskFromError returns the package that can be confirmed in the store,
+// or nil if the error does not offer in-store confirmation.
+func PackageRiskFromError(err error) *PackageRisk {
+	var riskErr *packageRiskError
+	if !errors.As(err, &riskErr) {
+		return nil
+	}
+	risk := riskErr.risk
+	return &risk
+}
 
 // UpgradeCapability reports whether in-store updates can run safely on this
 // fnOS build.
@@ -82,9 +149,10 @@ type AppWizard struct {
 	// InstallVolumeID is the volume the daemon picked; 0 for a fresh install
 	// where the caller chooses.
 	InstallVolumeID int `json:"install_volume_id,omitempty"`
-	// RequiresPackageConfirmation prompts for manual signature confirmation
-	// in the system App Center when there is no higher-priority blocker.
-	RequiresPackageConfirmation bool `json:"requires_package_confirmation,omitempty"`
+	// RequiresPackageConfirmation indicates a signature blocker. PackageRisk
+	// is present when the store can request consent for this package.
+	RequiresPackageConfirmation bool         `json:"requires_package_confirmation,omitempty"`
+	PackageRisk                 *PackageRisk `json:"package_risk,omitempty"`
 	preflightErr                error
 }
 
@@ -97,6 +165,9 @@ func (w *AppWizard) PreflightError() error {
 		return w.preflightErr
 	}
 	if w.RequiresPackageConfirmation {
+		if w.PackageRisk != nil {
+			return &packageRiskError{risk: *w.PackageRisk}
+		}
 		return ErrPackageConfirmationRequired
 	}
 	return nil
