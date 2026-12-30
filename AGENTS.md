@@ -115,7 +115,10 @@ from `conversun/fnos-apps` → publishes the installer + refreshes `apps.json` (
 center's “检查更新” actually reads). Run hop 2 AFTER hop 1 finishes.
 
 **Version source of truth:** `fnos/manifest` (`version = X.Y.Z`; read by `storeVersion()`).
-Last released: **1.8.1**.
+Check the `FNOS_STORE_LOCAL_SIGNING` Actions variable in `conversun/fnos-apps` before tagging.
+When it is `true`, the workflow skips store packaging. Follow the
+[local signing guide](https://github.com/conversun/fnos-apps/blob/main/docs/store-signing.md)
+for hop 2 and verify the signed release tag in step 5.
 
 ```bash
 # From fnos-store/. VER = the new version, e.g. 1.7.13.
