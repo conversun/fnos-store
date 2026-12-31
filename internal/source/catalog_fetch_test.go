@@ -191,6 +191,23 @@ func TestDecodeAppsFiltersDeclaredArchitectures(t *testing.T) {
 	}
 }
 
+func TestDecodeAppsIncompleteDownloadMetadata(t *testing.T) {
+	src := NewFNOSAppsSource("", "", nil)
+	catalog, err := src.decodeApps([]byte(`{"apps":[
+		{"appname":"no-tag","file_prefix":"tool","fpk_version":"1"},
+		{"appname":"no-prefix","release_tag":"tool/v1","fpk_version":"1"},
+		{"appname":"no-version","release_tag":"tool/v1","file_prefix":"tool"}
+	]}`), "")
+	if err != nil || len(catalog.apps) != 3 {
+		t.Fatalf("expected three metadata entries, got %+v, err=%v", catalog, err)
+	}
+	for _, app := range catalog.apps {
+		if app.FpkURL != "" {
+			t.Errorf("%s advertised invalid package %q", app.AppName, app.FpkURL)
+		}
+	}
+}
+
 func TestDecodeAppsServicePortSpecs(t *testing.T) {
 	src := NewFNOSAppsSource("", "", nil)
 	catalog, err := src.decodeApps([]byte(`{"apps":[

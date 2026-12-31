@@ -1,5 +1,6 @@
-import { Download, ShieldAlert } from 'lucide-react';
-import { appDownloadUrl, type PackageRisk } from '@/api/client';
+import { ShieldAlert } from 'lucide-react';
+import type { PackageRisk } from '@/api/client';
+import { ManualDownloadButton } from './ManualDownloadButton';
 import { t } from '@/lib/i18n';
 import {
   AlertDialog,
@@ -36,7 +37,7 @@ export default function PackageRiskDialog({ risk, operation, onDecision }: Props
             {t('此安装包未签名')}
           </AlertDialogTitle>
         </AlertDialogHeader>
-        <div className="min-h-0 space-y-4 overflow-y-auto [overflow-wrap:anywhere]">
+        <div className="flex min-h-0 flex-col gap-4 overflow-y-auto [overflow-wrap:anywhere]">
           <AlertDialogDescription className="leading-relaxed text-foreground">
             {t('无法验证发布者身份。安装被篡改的 FPK 可能导致数据泄露或丢失。请通过可信渠道核对指纹，仅在信任来源时继续。本次确认仅对下方安装包有效。')}
           </AlertDialogDescription>
@@ -48,25 +49,17 @@ export default function PackageRiskDialog({ risk, operation, onDecision }: Props
               </div>
             ))}
           </dl>
-          <div className="space-y-1 text-sm text-muted-foreground">
-            <a
-              className="inline-flex items-center gap-1.5 font-medium text-foreground underline underline-offset-4"
-              href={appDownloadUrl(risk.appname)}
-              download
-              onClick={() => onDecision(false)}
-            >
-              <Download aria-hidden className="size-4" />
-              {t('下载 FPK')}
-            </a>
+          <div className="flex flex-col gap-1 text-sm text-muted-foreground">
             <p>{t('请在系统「应用中心 → 手动安装」中选择下载的 FPK 并确认签名。')}</p>
             {operation === 'update' && <p>{t('升级时请保留数据，不要先卸载应用。')}</p>}
           </div>
         </div>
-        <AlertDialogFooter>
-          <AlertDialogCancel className="focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:ring-offset-background">
+        <ManualDownloadButton appname={risk.appname} prominent className="shrink-0" onDownload={() => onDecision(false)} />
+        <AlertDialogFooter className="flex-row flex-wrap justify-end gap-2">
+          <AlertDialogCancel className="mt-0 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:ring-offset-background">
             {t('取消')}
           </AlertDialogCancel>
-          <Button type="button" variant="destructive" className="bg-red-700 text-white hover:bg-red-800" onClick={() => onDecision(true)}>
+          <Button type="button" variant="ghost" onClick={() => onDecision(true)}>
             {operation === 'install' ? t('我了解风险，继续安装') : t('我了解风险，继续更新')}
           </Button>
         </AlertDialogFooter>

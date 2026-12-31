@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { extname, resolve, sep } from 'node:path';
 
-const webRoot = fileURLToPath(new URL('../../../web/', import.meta.url));
+const webRoot = process.env.UI_TEST_WEB_ROOT || fileURLToPath(new URL('../../../web/', import.meta.url));
 const gatewayPrefix = '/app/fnos-apps-store';
 const mimeTypes = {
   '.html': 'text/html',
@@ -18,6 +18,16 @@ createServer(async (request, response) => {
   const path = url.pathname.startsWith(`${gatewayPrefix}/`)
     ? url.pathname.slice(gatewayPrefix.length)
     : url.pathname;
+  // Native <a download> requests can bypass Playwright routing. Return a
+  // recognizable local attachment so tests can verify the actual GET path.
+  const download = /^\/api\/apps\/([\w.-]+)\/download$/.exec(path);
+  if (download && request.method === 'GET') {
+    response.writeHead(200, {
+      'Content-Type': 'application/octet-stream',
+      'Content-Disposition': `attachment; filename="${download[1]}.fpk"`,
+    }).end(`GET ${url.pathname}`);
+    return;
+  }
   const file = resolve(webRoot, `.${path === '/' ? '/index.html' : path}`);
   if (!file.startsWith(`${resolve(webRoot)}${sep}`) || path.startsWith('/api/')) {
     response.writeHead(404).end();

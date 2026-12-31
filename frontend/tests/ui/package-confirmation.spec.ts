@@ -53,7 +53,7 @@ async function expectManualInstall(page: Page, appname: string, upgrade: boolean
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
   await expect(page.getByText(/应用中心 → 手动安装.*确认签名/)).toBeVisible();
   await expect(page.getByText(/升级时请保留数据/)).toHaveCount(upgrade ? 1 : 0);
-  const download = page.getByRole('link', { name: '下载 FPK', exact: true });
+  const download = page.locator('[data-sonner-toast]').getByRole('link', { name: '手动下载 FPK', exact: true });
   await expect(download).toHaveAttribute('href', `/api/apps/${appname}/download`);
   await expect(download).toHaveAttribute('download', '');
   // Native downloads bypass page.route. Check actionability without contacting a backend.
@@ -107,7 +107,7 @@ for (const required of [true, false]) {
       await expect(page.getByLabel('Token')).toBeVisible();
       await page.getByRole('button', { name: '取消', exact: true }).click();
       await expect(page.getByRole('dialog')).toHaveCount(0);
-      await expect(page.getByRole('link', { name: '下载 FPK' })).toHaveCount(0);
+      await expect(page.locator('[data-sonner-toast] a[download]')).toHaveCount(0);
     }
     expect(posts).toEqual([]);
   });
@@ -155,7 +155,7 @@ test('wizard risk defaults to cancel, discards consent on form cancellation and 
   const install = page.getByRole('button', { name: '安装', exact: true });
   await install.click();
   const modal = await expectRisk(page);
-  await expect(modal.getByRole('link', { name: '下载 FPK' })).toHaveAttribute('href', '/api/apps/new/download');
+  await expect(modal.getByRole('link', { name: '手动下载 FPK', exact: true })).toHaveAttribute('href', '/api/apps/new/download');
   await page.keyboard.press('Enter');
   await expect(modal).toHaveCount(0);
   await install.click();

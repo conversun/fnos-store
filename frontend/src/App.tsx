@@ -9,8 +9,9 @@ import ProgressOverlay from './components/ProgressOverlay';
 import SettingsDialog from './components/SettingsDialog';
 import WizardDialog from './components/WizardDialog';
 import PackageRiskDialog from './components/PackageRiskDialog';
+import { ManualDownloadButton } from './components/ManualDownloadButton';
 import RecommendedAppCard from './components/RecommendedAppCard';
-import { appDownloadUrl, fetchApps, triggerCheck, installApp, updateApp, uninstallApp, cleanupApp, fetchStatus, fetchStoreUpdate, triggerStoreUpdate, reloadApps, ignoreUpdate, unignoreUpdate, fetchRecommended, fetchWizard } from './api/client';
+import { storeAppName, fetchApps, triggerCheck, installApp, updateApp, uninstallApp, cleanupApp, fetchStatus, fetchStoreUpdate, triggerStoreUpdate, reloadApps, ignoreUpdate, unignoreUpdate, fetchRecommended, fetchWizard } from './api/client';
 import type { AppInfo, AppOperation, SSECallback, RecommendedApp, AppWizard, WizardParam, PackageRisk, UpdateProgress } from './api/client';
 import { toast } from "sonner"
 import { Toaster } from "@/components/ui/sonner"
@@ -70,17 +71,14 @@ interface PackagePrompt {
 
 function showManualInstall(appname: string, name: string, operation: PackageOperation) {
   toast.info(t('{name} 需要确认安装包签名', { name }), {
+    id: `manual-install-${appname}`,
     duration: 15000,
     description: (
-      <>
-        {t('请在系统「应用中心 → 手动安装」中选择下载的 FPK 并确认签名。')}
+      <div className="flex flex-col gap-2">
+        <p>{t('请在系统「应用中心 → 手动安装」中选择下载的 FPK 并确认签名。')}</p>
         {operation === 'update' && <p>{t('升级时请保留数据，不要先卸载应用。')}</p>}
-      </>
-    ),
-    action: (
-      <Button asChild size="sm" className="shrink-0 rounded-full">
-        <a href={appDownloadUrl(appname)} download>{t('下载 FPK')}</a>
-      </Button>
+        <ManualDownloadButton appname={appname} prominent />
+      </div>
     ),
   });
 }
@@ -606,7 +604,7 @@ const App: React.FC = () => {
         return triggerStoreUpdate(onEvent, fingerprint).promise;
       }, handler, (event, alreadyConfirmed) => {
         clearSelfUpdate();
-        const appname = (!event.package_risk && event.appname) || 'fnos-apps-store';
+        const appname = (!event.package_risk && event.appname) || storeAppName;
         return confirmPackage({ appname, display_name: 'fnOS Apps' }, 'update', event, alreadyConfirmed);
       });
     } catch (error) {
@@ -1269,6 +1267,7 @@ const App: React.FC = () => {
         onOpenChange={(open) => !open && setDetailApp(null)}
         onInstall={handleInstall}
         onUpdate={handleUpdate}
+        upgradeAllowed={upgradeAllowed}
         onIgnoreUpdate={handleIgnoreUpdate}
         onUnignoreUpdate={handleUnignoreUpdate}
         onUninstall={handleUninstall}

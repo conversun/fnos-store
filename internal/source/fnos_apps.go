@@ -132,14 +132,13 @@ func (s *FNOSAppsSource) decodeApps(raw []byte, prefix string) (appsCatalog, err
 			continue
 		}
 
-		directURL := fmt.Sprintf(
-			"%s/%s/%s_%s_%s.fpk",
-			githubReleaseBase,
-			item.ReleaseTag,
-			item.FilePrefix,
-			item.FpkVersion,
-			s.platform,
-		)
+		// Incomplete catalog entries can still describe an installed app.
+		// Only advertise downloads when we can identify the exact asset.
+		directURL := ""
+		if item.ReleaseTag != "" && item.FilePrefix != "" && item.FpkVersion != "" {
+			directURL = fmt.Sprintf("%s/%s/%s_%s_%s.fpk",
+				githubReleaseBase, item.ReleaseTag, item.FilePrefix, item.FpkVersion, s.platform)
+		}
 
 		app := RemoteApp{
 			AppName:         item.AppName,

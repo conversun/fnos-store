@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { fetchSettings, updateSettings, fetchStoreUpdate, checkMirrors, type MirrorOption, type MirrorCheckResult, type VolumeOption } from '../api/client';
+import { fetchSettings, updateSettings, fetchStoreUpdate, storeAppName, checkMirrors, type MirrorOption, type MirrorCheckResult, type VolumeOption } from '../api/client';
 import type { StoreUpdateInfo } from '../api/client';
 import {
   Dialog,
@@ -9,6 +9,7 @@ import {
 } from "@/components/ui/dialog"
 import { LocalizedDialogContent as DialogContent } from './LocalizedDialogContent';
 import { LanguageSetting } from './LanguageSetting';
+import { ManualDownloadButton } from './ManualDownloadButton';
 import { t, useLocale } from '@/lib/i18n';
 import {
   Select,
@@ -446,17 +447,21 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({
                     </Badge>
                   )}
                 </div>
-                {storeInfo?.has_update && onStoreUpdate && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => { onClose(); onStoreUpdate(); }}
-                    className="rounded-full px-3.5 h-7 text-xs font-medium border-primary text-primary hover:bg-primary/10"
-                  >
-                    <RefreshCw className="mr-1 h-3.5 w-3.5" />
-                    {t('更新商店')}
-                  </Button>
-                )}
+                <div className="flex flex-wrap items-center gap-2 empty:hidden">
+                  {(storeInfo?.download_available ?? storeInfo?.has_update) && (
+                    <ManualDownloadButton appname={storeAppName} />
+                  )}
+                  {storeInfo?.has_update && onStoreUpdate && (
+                    <Button
+                      size="sm"
+                      onClick={() => { onClose(); onStoreUpdate(); }}
+                      className="rounded-full"
+                    >
+                      <RefreshCw data-icon="inline-start" aria-hidden />
+                      {t('更新商店')}
+                    </Button>
+                  )}
+                </div>
               </div>
             </div>
           </div>

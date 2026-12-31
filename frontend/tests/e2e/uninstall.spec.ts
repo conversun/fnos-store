@@ -162,5 +162,5 @@ test('install-button-regression', async ({ page }) => {
   // Detail dialog keeps its existing actions.
   const dialog = await openDetailDialog(page, FIXTURE.keepApp.displayName);
   await expect(dialog.getByRole('button', { name: '更新', exact: true })).toBeVisible();
-  await expect(dialog.getByRole('link', { name: /下载 fpk/ })).toBeVisible();
+  await expect(dialog.getByRole('link', { name: '手动下载 FPK', exact: true })).toBeVisible();
 });

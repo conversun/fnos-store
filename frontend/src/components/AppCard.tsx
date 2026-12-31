@@ -1,8 +1,9 @@
 import { InstallationType } from './InstallationType';
+import { ManualDownloadButton } from './ManualDownloadButton';
 import { t, useLocale, stepText } from '@/lib/i18n';
 import React from 'react';
 import type { AppInfo, AppOperation } from '../api/client';
-import { availableVersionLabel, installedVersionLabel } from '../api/client';
+import { availableVersionLabel, hasPackageDownload, installedVersionLabel } from '../api/client';
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -12,6 +13,7 @@ import {
   Download, 
   RefreshCw, 
   Package,
+  PackagePlus,
   Circle,
   ArrowRight,
   X,
@@ -44,6 +46,7 @@ const AppCard: React.FC<AppCardProps> = ({ app, operation, onInstall, onUpdate, 
 
   const isInstalled = app.installed;
   const canUpdate = isInstalled && app.has_update;
+  const canDownload = hasPackageDownload(app);
 
   const getStatusColor = (status: string) => {
     switch (status) {
@@ -180,7 +183,7 @@ const AppCard: React.FC<AppCardProps> = ({ app, operation, onInstall, onUpdate, 
             </div>
           </div>
         ) : (
-          <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/20">
+          <div className="flex min-h-7 items-center justify-between gap-2">
 
             <div className="flex items-center min-h-[1.25rem]">
                {isInstalled ? (
@@ -222,31 +225,36 @@ const AppCard: React.FC<AppCardProps> = ({ app, operation, onInstall, onUpdate, 
                   <Trash2 className="h-3.5 w-3.5" />
                 </Button>
               )}
-              {!isInstalled ? (
-                <Button
-                  size="sm"
-                  onClick={() => onInstall(app)}
-                  className="rounded-full px-3.5 h-7 text-xs font-medium"
-                >
-                  <Download className="mr-1 h-3.5 w-3.5" />
-                  {t('安装')}
-                </Button>
-              ) : canUpdate ? (
-                <Button
-                  size="sm"
-                  onClick={() => onUpdate(app)}
-                  variant="outline"
-                  disabled={!upgradeAllowed}
-                  title={upgradeAllowed ? undefined : t('当前 fnOS 版本的更新通道会删除应用数据，请在系统应用中心手动安装 fpk')}
-                  className="rounded-full px-3.5 h-7 text-xs font-medium border-primary text-primary hover:bg-primary/10 disabled:border-muted disabled:text-muted-foreground"
-                >
-                  <RefreshCw className="mr-1 h-3.5 w-3.5" />
-                  {upgradeAllowed ? t('更新') : t('需手动更新')}
-                </Button>
-              ) : null}
             </div>
           </div>
         )}
+        <div className="flex flex-wrap items-center gap-2 empty:hidden">
+          {canDownload && (
+            <ManualDownloadButton appname={app.appname} className="flex-1 gap-1.5 px-2.5" />
+          )}
+          {!operation && !isInstalled && (
+            <Button
+              size="sm"
+              onClick={() => onInstall(app)}
+              className="flex-1 gap-1.5 rounded-full px-2.5"
+            >
+              <PackagePlus data-icon="inline-start" aria-hidden />
+              {t('安装')}
+            </Button>
+          )}
+          {!operation && canUpdate && (
+            <Button
+              size="sm"
+              onClick={() => onUpdate(app)}
+              disabled={!upgradeAllowed}
+              title={upgradeAllowed ? undefined : t('当前 fnOS 版本的更新通道会删除应用数据，请在系统应用中心手动安装 fpk')}
+              className="flex-1 gap-1.5 rounded-full px-2.5"
+            >
+              <RefreshCw data-icon="inline-start" aria-hidden />
+              {upgradeAllowed ? t('更新') : t('需手动更新')}
+            </Button>
+          )}
+        </div>
       </div>
     </Card>
   );

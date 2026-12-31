@@ -1,9 +1,10 @@
 import { InstallationType } from './InstallationType';
+import { ManualDownloadButton } from './ManualDownloadButton';
 import { LocalizedDialogContent as DialogContent } from './LocalizedDialogContent';
 import { t, useLocale, stepText } from '@/lib/i18n';
 import React from 'react';
 import type { AppInfo, AppOperation } from '../api/client';
-import { appDownloadUrl, availableVersionLabel, installedVersionLabel } from '../api/client';
+import { availableVersionLabel, hasPackageDownload, installedVersionLabel } from '../api/client';
 import {
   Dialog,
   DialogHeader,
@@ -22,7 +23,7 @@ import {
   Network,
   ExternalLink,
   Circle,
-  Download,
+  PackagePlus,
   RefreshCw,
   BellOff,
   Bell,
@@ -36,6 +37,7 @@ interface AppDetailDialogProps {
   onOpenChange: (open: boolean) => void;
   onInstall: (app: AppInfo) => void;
   onUpdate: (app: AppInfo) => void;
+  upgradeAllowed?: boolean;
   onIgnoreUpdate?: (app: AppInfo) => void;
   onUnignoreUpdate?: (app: AppInfo) => void;
   onUninstall?: (app: AppInfo) => void;
@@ -52,7 +54,7 @@ const DetailRow: React.FC<{ icon: React.ElementType; label: string; children: Re
   </div>
 );
 
-const AppDetailDialog: React.FC<AppDetailDialogProps> = ({ app, open, onOpenChange, onInstall, onUpdate, onIgnoreUpdate, onUnignoreUpdate, onUninstall, operation }) => {
+const AppDetailDialog: React.FC<AppDetailDialogProps> = ({ app, open, onOpenChange, onInstall, onUpdate, upgradeAllowed = true, onIgnoreUpdate, onUnignoreUpdate, onUninstall, operation }) => {
   const locale = useLocale();
   const iconUrl = app?.icon_url;
   const [iconState, setIconState] = React.useState({ url: iconUrl, failed: false });
@@ -98,7 +100,7 @@ const AppDetailDialog: React.FC<AppDetailDialogProps> = ({ app, open, onOpenChan
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto">
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-md">
         <DialogHeader>
           <div className="flex items-center gap-3">
             {iconUrl && !iconState.failed ? (
@@ -143,16 +145,16 @@ const AppDetailDialog: React.FC<AppDetailDialogProps> = ({ app, open, onOpenChan
           </div>
         </DialogHeader>
 
-        {app.description && (
-          <>
-            <DialogDescription className="text-sm leading-relaxed">
-              {app.description}
-            </DialogDescription>
-            <Separator />
-          </>
-        )}
+        <div className="min-h-0 overflow-y-auto [overflow-wrap:anywhere]">
+          {app.description && (
+            <>
+              <DialogDescription className="mb-4 text-sm leading-relaxed">
+                {app.description}
+              </DialogDescription>
+              <Separator />
+            </>
+          )}
 
-        <div className="space-y-0">
           {(app.app_type === 'native' || app.app_type === 'docker') && (
             <DetailRow icon={Package} label={t('安装类型')}>
               <InstallationType appType={app.app_type} />
@@ -216,20 +218,7 @@ const AppDetailDialog: React.FC<AppDetailDialogProps> = ({ app, open, onOpenChan
           )}
         </div>
 
-        <Separator />
-
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button
-            size="sm"
-            variant="ghost"
-            asChild
-            className="rounded-full px-4"
-          >
-            <a href={appDownloadUrl(app.appname)} download>
-              <Download className="mr-1.5 h-3.5 w-3.5" />
-              {t('下载 fpk')}
-            </a>
-          </Button>
+        <div className="flex flex-wrap justify-end gap-2 empty:hidden">
           {isInstalled && onUninstall && (
             <Button
               size="sm"
@@ -254,6 +243,21 @@ const AppDetailDialog: React.FC<AppDetailDialogProps> = ({ app, open, onOpenChan
               {t('取消忽略')}
             </Button>
           )}
+          {!operation && canUpdate && onIgnoreUpdate && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => onIgnoreUpdate(app)}
+              className="rounded-full px-4"
+            >
+              <BellOff data-icon="inline-start" aria-hidden />
+              {t('忽略更新')}
+            </Button>
+          )}
+        </div>
+        <Separator className="has-[+div:empty]:hidden" />
+        <div className="flex flex-wrap items-center justify-end gap-2 empty:hidden">
+          {hasPackageDownload(app) && <ManualDownloadButton appname={app.appname} className="flex-1" />}
           {operation ? (
             <Button size="sm" disabled className="rounded-full px-4">
               <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
@@ -263,34 +267,22 @@ const AppDetailDialog: React.FC<AppDetailDialogProps> = ({ app, open, onOpenChan
             <Button
               size="sm"
               onClick={() => { onOpenChange(false); onInstall(app); }}
-              className="rounded-full px-4"
+              className="flex-1 rounded-full"
             >
-              <Download className="mr-1.5 h-3.5 w-3.5" />
+              <PackagePlus data-icon="inline-start" aria-hidden />
               {t('安装')}
             </Button>
           ) : canUpdate ? (
-            <>
-              {onIgnoreUpdate && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => onIgnoreUpdate(app)}
-                  className="rounded-full px-4 text-muted-foreground"
-                >
-                  <BellOff className="mr-1.5 h-3.5 w-3.5" />
-                  {t('忽略更新')}
-                </Button>
-              )}
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => { onOpenChange(false); onUpdate(app); }}
-                className="rounded-full px-4 border-primary text-primary hover:bg-primary/10"
-              >
-                <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
-                {t('更新')}
-              </Button>
-            </>
+            <Button
+              size="sm"
+              disabled={!upgradeAllowed}
+              title={upgradeAllowed ? undefined : t('当前 fnOS 版本的更新通道会删除应用数据，请在系统应用中心手动安装 fpk')}
+              onClick={() => { onOpenChange(false); onUpdate(app); }}
+              className="flex-1 rounded-full"
+            >
+              <RefreshCw data-icon="inline-start" aria-hidden />
+              {upgradeAllowed ? t('更新') : t('需手动更新')}
+            </Button>
           ) : null}
         </div>
       </DialogContent>

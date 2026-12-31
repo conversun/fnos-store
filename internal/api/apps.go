@@ -69,6 +69,7 @@ func (s *Server) handleListApps(w http.ResponseWriter, r *http.Request) {
 			IconURL:             app.IconURL,
 			UpdatedAt:           app.UpdatedAt,
 			DownloadCount:       app.DownloadCount,
+			DownloadAvailable:   app.DownloadURL != "",
 			AppType:             app.AppType,
 			Category:            app.Category,
 			PostInstallNote:     app.PostInstallNote,
@@ -138,15 +139,8 @@ func (s *Server) handleDownloadFpk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	apps := s.listRegistryApps()
-	var found *core.AppInfo
-	for i := range apps {
-		if apps[i].AppName == appName {
-			found = &apps[i]
-			break
-		}
-	}
-	if found == nil {
+	found, ok := s.getRegistryApp(appName)
+	if !ok {
 		writeAPIError(w, http.StatusNotFound, "app not found")
 		return
 	}
@@ -157,6 +151,8 @@ func (s *Server) handleDownloadFpk(w http.ResponseWriter, r *http.Request) {
 
 	cfg := s.configMgr.Get()
 	prefix := config.GitHubMirrorPrefix(cfg.Mirror, cfg)
+	// The same link can point at a different revision or mirror after a refresh.
+	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, prefix+found.DownloadURL, http.StatusFound)
 }
 

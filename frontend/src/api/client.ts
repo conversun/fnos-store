@@ -24,6 +24,7 @@ export interface AppInfo {
   half_registered?: boolean;
   platform: string;
   release_url: string;
+  download_available?: boolean;
   release_notes: string;
   status: string;
   service_port?: number;
@@ -272,6 +273,14 @@ export interface WizardItem {
 
 export const appDownloadUrl = (appname: string) => apiUrl(`/api/apps/${encodeURIComponent(appname)}/download`);
 
+// Older catalogs have no availability flag. Local-only entries have neither
+// a release nor an installable/update version.
+export function hasPackageDownload(app: AppInfo): boolean {
+  if (app.download_available !== undefined) return app.download_available;
+  return /^https?:\/\/[^/\s]+\/\S+/i.test(app.release_url)
+    || ((!app.installed || app.has_update || !!app.update_ignored) && !!availableVersionLabel(app)?.trim());
+}
+
 export const fetchWizard = async (appname: string, signal?: AbortSignal): Promise<AppWizard> => {
   const r = await fetch(apiUrl(`/api/apps/${appname}/wizard`), { signal, cache: 'no-store' });
   if (!r.ok) return { appname, has_wizard: false };
@@ -361,7 +370,10 @@ export interface StoreUpdateInfo {
   current_version: string;
   available_version?: string;
   has_update: boolean;
+  download_available?: boolean;
 }
+
+export const storeAppName = 'fnos-apps-store';
 
 export const fetchSettings = async (): Promise<Settings> => {
   const response = await fetch(apiUrl('/api/settings'));

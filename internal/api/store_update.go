@@ -31,9 +31,10 @@ func (s *Server) handleGetStoreUpdate(w http.ResponseWriter, _ *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, storeUpdateResponse{
-		CurrentVersion:   s.storeVersion(),
-		AvailableVersion: available,
-		HasUpdate:        hasUpdate,
+		CurrentVersion:    s.storeVersion(),
+		AvailableVersion:  available,
+		HasUpdate:         hasUpdate,
+		DownloadAvailable: app.DownloadURL != "",
 	})
 }
 

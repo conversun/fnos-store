@@ -27,6 +27,7 @@ type appResponse struct {
 	IconURL             string `json:"icon_url,omitempty"`
 	UpdatedAt           string `json:"updated_at,omitempty"`
 	DownloadCount       int    `json:"download_count"`
+	DownloadAvailable   bool   `json:"download_available"`
 	AppType             string `json:"app_type,omitempty"`
 	Category            string `json:"category,omitempty"`
 	PostInstallNote     string `json:"post_install_note,omitempty"`
@@ -86,9 +87,10 @@ type statusResponse struct {
 }
 
 type storeUpdateResponse struct {
-	CurrentVersion   string `json:"current_version"`
-	AvailableVersion string `json:"available_version,omitempty"`
-	HasUpdate        bool   `json:"has_update"`
+	CurrentVersion    string `json:"current_version"`
+	AvailableVersion  string `json:"available_version,omitempty"`
+	HasUpdate         bool   `json:"has_update"`
+	DownloadAvailable bool   `json:"download_available"`
 }
 
 type appLogsResponse struct {
