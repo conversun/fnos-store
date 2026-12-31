@@ -1,5 +1,5 @@
 appname         = fnos-apps-store
-version         = 1.9.17
+version         = 1.9.18
 display_name    = fnOS Apps
 platform        = x86
 maintainer      = conversun
