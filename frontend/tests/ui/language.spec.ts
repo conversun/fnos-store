@@ -111,3 +111,40 @@ test('operation failures retain original diagnostics under a localized error hea
   await expect(page.getByText('Original diagnostic details: 上游进程失败: exit 1', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Report', exact: true })).toBeVisible();
 });
+
+test('appearance follows the device until a theme is chosen, and the choice is kept', async ({ page }) => {
+  const root = page.locator('html');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto('/');
+  await expect(root).toHaveClass(/\bdark\b/);
+  await openSettings(page);
+  await expect(page.getByRole('radio', { name: '自动' })).toBeChecked();
+
+  await page.getByText('浅色', { exact: true }).click();
+  await expect(root).not.toHaveClass(/\bdark\b/);
+  await page.reload();
+  await expect(root).toHaveClass(/\blight\b/);
+
+  await openSettings(page);
+  await expect(page.getByRole('radio', { name: '浅色' })).toBeChecked();
+  await page.getByRole('radio', { name: '浅色' }).press('ArrowRight');
+  await expect(page.getByRole('radio', { name: '深色' })).toBeChecked();
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect(root).toHaveClass(/\bdark\b/);
+
+  await page.getByText('自动', { exact: true }).click();
+  await expect(root).toHaveClass(/\blight\b/);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(root).toHaveClass(/\bdark\b/);
+});
+
+test('every setting stays reachable on a short screen', async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.goto('/');
+  await openSettings(page);
+  const interval = page.locator('#check-interval');
+  await interval.click();
+  await page.getByRole('option').first().click();
+  await expect(interval).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole('button', { name: '保存' })).toBeInViewport({ ratio: 1 });
+});

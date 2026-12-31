@@ -9,6 +9,7 @@ import {
 } from "@/components/ui/dialog"
 import { LocalizedDialogContent as DialogContent } from './LocalizedDialogContent';
 import { LanguageSetting } from './LanguageSetting';
+import { ThemeSetting } from './ThemeSetting';
 import { ManualDownloadButton } from './ManualDownloadButton';
 import { t, useLocale } from '@/lib/i18n';
 import {
@@ -231,14 +232,14 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({
         <DialogHeader className="shrink-0">
           <DialogTitle>{t('设置')}</DialogTitle>
         </DialogHeader>
-        <LanguageSetting />
-        
-        {loading ? (
-          <div className="flex justify-center py-8">
-            <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-          </div>
-        ) : (
-          <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-1 py-2">
+        <div className="-mx-1 min-h-0 flex-1 space-y-6 overflow-y-auto px-1 py-2">
+          <ThemeSetting />
+          <LanguageSetting />
+          {loading ? (
+            <div className="flex justify-center py-8">
+              <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+            </div>
+          ) : (<>
             <fieldset className="flex flex-col gap-2">
               <legend className="text-sm font-medium">{t('访问保护')}</legend>
               <p className="text-xs text-muted-foreground">
@@ -473,8 +474,8 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({
                 </div>
               </div>
             </div>
-          </div>
-        )}
+          </>)}
+        </div>
 
         <DialogFooter className="shrink-0 flex-row justify-end gap-2 border-t pt-4 sm:space-x-0">
           <Button variant="outline" onClick={onClose} disabled={saving}>

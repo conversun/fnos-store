@@ -1,5 +1,10 @@
 // Store-owned copy only. Package metadata, wizard definitions and logs stay upstream content.
 export const english = {
+  '外观': 'Appearance',
+  '自动': 'Auto',
+  '浅色': 'Light',
+  '深色': 'Dark',
+  '「自动」跟随设备的深浅色。立即生效，并保存在此浏览器中。': 'Auto follows your device. Changes apply immediately and are saved in this browser.',
   '语言 / Language': '语言 / Language',
   '语言设置立即生效，并保存在此浏览器中。': 'Language changes apply immediately and are saved in this browser.',
   '应用商店': 'App Store',
