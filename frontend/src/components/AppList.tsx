@@ -24,16 +24,16 @@ const AppList: React.FC<AppListProps> = ({ apps, emptyMessage, onReset, appOpera
   useLocale();
   if (apps.length === 0) {
     return (
-      <div className="flex min-h-64 flex-col items-center justify-center gap-4 text-muted-foreground">
-        <PackageSearch className="size-10 opacity-60" />
-        <p role="status" className="max-w-full text-center text-sm [overflow-wrap:anywhere]">{emptyMessage}</p>
-        {onReset && <Button onClick={onReset} variant="outline" className="rounded-full text-primary">{t('清除筛选')}</Button>}
+      <div className="flex min-h-72 flex-col items-center justify-center gap-5 text-center">
+        <span className="grid size-20 place-items-center rounded-3xl bg-card text-primary shadow-sm ring-1 ring-border"><PackageSearch className="size-10" strokeWidth={1.7} /></span>
+        <p role="status" className="max-w-full text-base font-semibold [overflow-wrap:anywhere]">{emptyMessage}</p>
+        {onReset && <Button onClick={onReset} className="store-action h-10 rounded-xl px-5">{t('清除筛选')}</Button>}
       </div>
     );
   }
 
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-3 lg:gap-4">
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-3 sm:gap-4 xl:gap-5">
       {apps.map((app) => (
         <AppCard
           key={app.appname}

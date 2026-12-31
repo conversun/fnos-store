@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -29,6 +30,8 @@ type DownloadRequest struct {
 	// file already on disk is reused.
 	SHA256 string
 	Size   int64
+	// OnSource, when set, is told which URL is tried next.
+	OnSource func(url string)
 }
 
 // A transfer below stallMinBytes per stallWindow is dead for practical
@@ -44,7 +47,20 @@ type Downloader struct {
 	httpClient  *http.Client
 	downloadDir string
 	tmpDir      string
+
+	mu       sync.Mutex
+	finished map[string]finishedDownload
 }
+
+// finishedDownload remembers a package the catalog has no digest for, so the
+// install that follows a wizard lookup need not fetch the same file again.
+type finishedDownload struct {
+	url, sha256 string
+	at          time.Time
+}
+
+// reuseWindow bounds how long such a package stands in for its URL.
+const reuseWindow = 30 * time.Minute
 
 func NewDownloader(downloadDir string) *Downloader {
 	if downloadDir == "" {
@@ -60,6 +76,7 @@ func NewDownloader(downloadDir string) *Downloader {
 	return &Downloader{
 		httpClient:  &http.Client{Transport: transport},
 		downloadDir: downloadDir,
+		finished:    make(map[string]finishedDownload),
 		tmpDir:      os.TempDir(),
 	}
 }
@@ -120,7 +137,7 @@ func (d *Downloader) Download(ctx context.Context, req DownloadRequest, progress
 
 	prefixedName := req.AppName + "-" + req.FileName
 	finalPath := filepath.Join(d.downloadDir, prefixedName)
-	if req.SHA256 != "" && verifySHA256(ctx, finalPath, req.SHA256) == nil {
+	if want := d.expectedDigest(finalPath, req); want != "" && verifySHA256(ctx, finalPath, want) == nil {
 		return finalPath, nil
 	}
 
@@ -148,6 +165,9 @@ func (d *Downloader) Download(ctx context.Context, req DownloadRequest, progress
 			urls = append(urls[:1:1], RankByProbe(ctx, urls[1:], req.DirectURL, d.probeFpk)...)
 		}
 		url := urls[i]
+		if req.OnSource != nil {
+			req.OnSource(url)
+		}
 
 		// A unique temp file per attempt: the deterministic finalPath+".tmp"
 		// let any second actor (OS /tmp reaper, stale cleanup, retry) delete
@@ -173,6 +193,11 @@ func (d *Downloader) Download(ctx context.Context, req DownloadRequest, progress
 			continue
 		}
 
+		var digest string
+		if req.SHA256 == "" && req.DirectURL != "" {
+			// Best effort: without a digest the next request downloads again.
+			digest, _ = fileSHA256(ctx, tmpPath)
+		}
 		if err := ctx.Err(); err != nil {
 			_ = os.Remove(tmpPath)
 			return "", err
@@ -182,10 +207,29 @@ func (d *Downloader) Download(ctx context.Context, req DownloadRequest, progress
 			_ = os.Remove(tmpPath)
 			return "", fmt.Errorf("rename %q to %q: %w", tmpPath, finalPath, err)
 		}
+		if digest != "" {
+			d.mu.Lock()
+			d.finished[finalPath] = finishedDownload{url: req.DirectURL, sha256: digest, at: time.Now()}
+			d.mu.Unlock()
+		}
 		return finalPath, nil
 	}
 
 	return "", lastErr
+}
+
+// expectedDigest returns the digest that lets the file at path be reused.
+func (d *Downloader) expectedDigest(path string, req DownloadRequest) string {
+	if req.SHA256 != "" {
+		return req.SHA256
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	done, ok := d.finished[path]
+	if !ok || req.DirectURL == "" || done.url != req.DirectURL || time.Since(done.at) > reuseWindow {
+		return ""
+	}
+	return done.sha256
 }
 
 // probeFpk checks that url serves the start of a package, not an error page.
@@ -233,17 +277,25 @@ func watchStall(ctx context.Context, window time.Duration, received *atomic.Int6
 	}
 }
 
-func verifySHA256(ctx context.Context, path, want string) error {
+func fileSHA256(ctx context.Context, path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer f.Close()
 	h := sha256.New()
 	if _, err := io.Copy(h, validationReader{ctx, f}); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func verifySHA256(ctx context.Context, path, want string) error {
+	got, err := fileSHA256(ctx, path)
+	if err != nil {
 		return err
 	}
-	if got := hex.EncodeToString(h.Sum(nil)); !strings.EqualFold(got, want) {
+	if !strings.EqualFold(got, want) {
 		return fmt.Errorf("安装包校验失败：内容与发布者的文件不一致（SHA-256 %s）", got)
 	}
 	return nil

@@ -45,6 +45,8 @@ type RecommendedFile struct {
 	URL    string `json:"url"`
 	SHA256 string `json:"sha256"`
 	Size   int64  `json:"size"`
+
+	InstallWizard json.RawMessage `json:"install_wizard,omitempty"`
 }
 
 var (
@@ -95,6 +97,7 @@ func MergeRecommended(apps []RemoteApp, recommended []RecommendedApp, platform s
 				app.FpkURL = file.URL
 				app.SHA256 = file.SHA256
 				app.Size = file.Size
+				app.InstallWizard = file.InstallWizard
 				app.LinkOnly = false
 			}
 		}

@@ -223,6 +223,8 @@ func (a *LinuxAppCenter) StageFpk(ctx context.Context, fpkPath string) (*StagedP
 	// volume should not look like a failure.
 	deadline := time.Now().Add(3 * time.Minute)
 	transientFailures := 0
+	// Most packages stage well within a second, and the user is waiting.
+	pollDelay := 100 * time.Millisecond
 	for time.Now().Before(deadline) {
 		var st stageStatus
 		err := daemonCall(ctx, routeDownloadStatus, map[string]any{
@@ -263,8 +265,9 @@ func (a *LinuxAppCenter) StageFpk(ctx context.Context, fpkPath string) (*StagedP
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-time.After(time.Second):
+		case <-time.After(pollDelay):
 		}
+		pollDelay = min(pollDelay*2, time.Second)
 	}
 	return nil, fmt.Errorf("暂存安装包超时")
 }

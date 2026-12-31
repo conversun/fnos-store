@@ -1,6 +1,9 @@
 package source
 
-import "context"
+import (
+	"context"
+	"encoding/json"
+)
 
 // RemoteApp represents an app available from a remote source.
 type RemoteApp struct {
@@ -23,6 +26,9 @@ type RemoteApp struct {
 	Category        string
 	Source          string
 	PostInstallNote string
+	// InstallWizard is the form the package declares, an empty array when it
+	// has none. Nil means the catalog does not say.
+	InstallWizard json.RawMessage
 
 	// The fields below are set for apps published by other authors.
 	ThirdParty bool

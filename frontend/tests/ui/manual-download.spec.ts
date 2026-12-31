@@ -96,7 +96,7 @@ test('third-party packages share categories, sorting, search, download and insta
   await expect(page.getByRole('main').getByRole('heading')).toHaveCount(1);
   const surface = card(page, 'Bookcase');
   await expect(surface.getByRole('link', { name: '第三方' })).toHaveAttribute('href', source);
-  await download(page, surface, 'partner');
+  await expect(surface.locator('a[download]')).toHaveCount(0);
   expect(operations).toEqual([]);
   await surface.getByRole('heading').getByRole('button').press('Enter');
   const detail = page.getByRole('dialog');
@@ -211,7 +211,7 @@ async function screenshot(page: Page, name: string) {
 }
 
 for (const english of [false, true]) {
-  test(`card and detail download directly at ${english ? 'English gateway' : 'Chinese root'}`, async ({ page }) => {
+  test(`only details offer direct downloads at ${english ? 'English gateway' : 'Chinese root'}`, async ({ page }) => {
     const mount = english ? gateway : '';
     const label = english ? 'Download FPK' : '下载FPK';
     if (english) {
@@ -220,26 +220,21 @@ for (const english of [false, true]) {
     }
     const operations = await catalog(page, mount);
     await screenshot(page, english ? 'cards-en-dark' : 'cards-zh');
-    for (const item of apps) {
-      const surface = card(page, item.display_name);
-      if (!item.download_available) {
-        await expect(surface.locator('a[download]')).toHaveCount(0);
-        continue;
-      }
-      await download(page, surface, item.appname, mount, label);
-      await expect(page.getByRole('dialog')).toHaveCount(0);
-      await expect(page.getByRole('alertdialog')).toHaveCount(0);
-    }
-    await card(page, 'Notes').getByRole('heading').click();
+    await expect(page.locator('main a[download]')).toHaveCount(0);
     const dialog = page.getByRole('dialog');
-    await expect(dialog.getByRole('button', { name: english ? 'Update' : '更新', exact: true })).toBeVisible();
-    await screenshot(page, english ? 'detail-en-dark' : 'detail-zh');
-    await download(page, dialog, 'notes', mount, label);
-    await expect(dialog).toBeVisible();
-    await page.keyboard.press('Escape');
-    await card(page, 'Local').getByRole('heading').click();
-    await expect(dialog.getByRole('heading', { name: 'Local' })).toBeVisible();
-    await expect(dialog.locator('a[download]')).toHaveCount(0);
+    for (const item of apps) {
+      await card(page, item.display_name).getByRole('heading').click();
+      await expect(dialog.getByRole('heading', { name: item.display_name })).toBeVisible();
+      if (item.appname === 'notes') {
+        await expect(dialog.getByRole('button', { name: english ? 'Update' : '更新', exact: true })).toBeVisible();
+        await screenshot(page, english ? 'detail-en-dark' : 'detail-zh');
+      }
+      if (item.download_available) await download(page, dialog, item.appname, mount, label);
+      else await expect(dialog.locator('a[download]')).toHaveCount(0);
+      await expect(dialog).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+    }
     expect(operations).toEqual([]);
   });
 }
@@ -249,13 +244,13 @@ test('downloading an unsigned FPK cancels the wizard and grants no consent', asy
   const install = card(page, 'Reader').getByRole('button', { name: '安装', exact: true });
   await install.click();
   const dialog = page.getByRole('alertdialog');
-  await expect(dialog.getByRole('button', { name: '取消' })).toBeFocused();
+  await expect(dialog).toBeFocused();
   await screenshot(page, 'risk');
   await download(page, dialog, 'reader', gateway);
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await install.click();
-  await expect(dialog.getByRole('button', { name: '取消' })).toBeFocused();
+  await expect(dialog).toBeFocused();
   expect(operations).toEqual(['GET /api/apps/reader/wizard', 'GET /api/apps/reader/wizard']);
 });
 
@@ -274,9 +269,13 @@ test('legacy catalog only offers downloads for installable apps and known releas
   } }));
   await page.reload();
   await expect(card(page, 'Blocked')).toBeVisible();
-  await expect(page.locator('main a[download]')).toHaveCount(3);
-  for (const name of ['Reader', 'Notes', 'Photos']) {
-    await expect(card(page, name).getByRole('link', { name: '下载FPK' })).toBeVisible();
+  await expect(page.locator('main a[download]')).toHaveCount(0);
+  for (const name of ['Reader', 'Notes', 'Photos', 'Local', 'Blocked']) {
+    await card(page, name).getByRole('heading').click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('link', { name: '下载FPK' })).toHaveCount(['Local', 'Blocked'].includes(name) ? 0 : 1);
+    await page.keyboard.press('Escape');
   }
 });
 

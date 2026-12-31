@@ -7,6 +7,8 @@ import {
 import { t, useLocale } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import AppList from './AppList';
+import MirrorSwitcher from './MirrorSwitcher';
+import type { MirrorKind } from '@/api/client';
 import { LocalizedSheetContent } from './LocalizedSheetContent';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -42,10 +44,13 @@ interface Props extends Omit<ComponentProps<typeof AppList>, 'emptyMessage' | 'o
   onCheck: () => void;
   storeHasUpdate: boolean;
   onSettings: () => void;
+  settingsVisible: boolean;
+  mirrorsIdle: boolean;
+  onMirrorSaved: (kind: MirrorKind) => void;
   children?: ReactNode;
 }
 
-export default function StoreCatalog({ apps, lastCheck, checking, onCheck, storeHasUpdate, onSettings, children, ...actions }: Props) {
+export default function StoreCatalog({ apps, lastCheck, checking, onCheck, storeHasUpdate, onSettings, settingsVisible, mirrorsIdle, onMirrorSaved, children, ...actions }: Props) {
   const locale = useLocale();
   const [filter, setFilter] = useState<Filter>('all');
   const [category, setCategory] = useState<typeof categories[number]>();
@@ -129,9 +134,10 @@ export default function StoreCatalog({ apps, lastCheck, checking, onCheck, store
             <Button
               variant="ghost"
               className={cn(
-                'h-10 w-full justify-start gap-3 rounded-lg px-3 font-normal md:h-9',
+                'h-11 w-full justify-start gap-3 rounded-xl px-3 text-[15px] font-medium md:h-10 [&_svg]:size-[18px]',
+                locale === 'en' && 'md:max-xl:gap-2 md:max-xl:text-sm',
                 compact && 'justify-center px-0',
-                active && 'bg-primary/10 font-semibold text-primary hover:bg-primary/15 hover:text-primary',
+                active && 'font-semibold',
               )}
               aria-label={compact ? label : undefined}
               aria-pressed={active}
@@ -139,13 +145,13 @@ export default function StoreCatalog({ apps, lastCheck, checking, onCheck, store
             >
               <span className="relative">
                 <Icon aria-hidden />
-                {notify && <span className="absolute -top-1 -right-1 size-2 rounded-full bg-primary" />}
+                {notify && <span className="absolute -top-1 -right-1 size-2 rounded-full bg-amber-300 ring-2 ring-[#101c36]" />}
               </span>
               {!compact && (
                 <>
                   <span className="truncate">{label}</span>
                   {count != null && (
-                    <span className={cn('ml-auto text-xs tabular-nums', !active && 'text-muted-foreground')}>
+                    <span className={cn('ml-auto text-[13px] tabular-nums', !active && 'text-muted-foreground')}>
                       {count}
                     </span>
                   )}
@@ -160,11 +166,11 @@ export default function StoreCatalog({ apps, lastCheck, checking, onCheck, store
 
     return (
       <TooltipProvider delayDuration={200}>
-        <div className={cn('flex h-17 shrink-0 items-center gap-2.5 px-4', compact && 'justify-center px-0')}>
+        <div className={cn('flex h-20 shrink-0 items-center gap-2 px-4 xl:gap-3 xl:px-5', compact && 'justify-center px-0 xl:px-0')}>
           {!compact && (
             <>
-              <img src="./vite.svg" alt="" className="size-8" />
-              <span className="text-lg font-semibold tracking-tight">fnOS Apps</span>
+              <img src="./vite.svg" alt="" className="size-9 shrink-0 rounded-xl shadow-md" />
+              <span className="text-lg font-bold tracking-tight whitespace-nowrap xl:text-xl">fnOS Apps</span>
             </>
           )}
           {!mobile && (
@@ -179,8 +185,8 @@ export default function StoreCatalog({ apps, lastCheck, checking, onCheck, store
             </Button>
           )}
         </div>
-        <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2.5 pt-1" aria-label={t('导航')}>
-          {!compact && <h2 className="px-3 py-2 text-xs font-medium text-muted-foreground">{t('分类')}</h2>}
+        <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto p-3 pt-0" aria-label={t('导航')}>
+          {!compact && <h2 className="px-3 py-3 text-xs font-semibold tracking-wider text-muted-foreground">{t('分类')}</h2>}
           {item(t('全部分类'), LayoutGrid, () => setCategory(undefined), !category, groups[filter].length)}
           {categories.map(cat => {
             if (cat.key === 'store' && !apps.some(app => app.category === 'store')) return null;
@@ -188,11 +194,11 @@ export default function StoreCatalog({ apps, lastCheck, checking, onCheck, store
             return item(t(cat.label), cat.icon, () => setCategory(cat), category === cat, count);
           })}
         </nav>
-        <div className="space-y-1 border-t p-2.5 text-muted-foreground">
+        <div className="space-y-1 border-t p-3">
           {item(t('问题反馈'), MessageCircle, () => window.open('https://github.com/conversun/fnos-apps/issues/new?template=bug-report.yml', '_blank', 'noopener,noreferrer'))}
           {item(t('设置'), Settings, onSettings, undefined, undefined, storeHasUpdate)}
           {!compact && (
-            <p className="flex flex-wrap gap-x-1 px-3 py-1 text-xs">
+            <p className="flex flex-wrap gap-x-1 px-3 py-2 text-xs text-muted-foreground">
               <span>{t('上次检查')}</span><span>{lastChecked}</span>
             </p>
           )}
@@ -202,26 +208,26 @@ export default function StoreCatalog({ apps, lastCheck, checking, onCheck, store
   }
 
   return (
-    <div className="flex min-h-dvh bg-muted/55">
-      <aside className={cn('sticky top-0 hidden h-dvh shrink-0 flex-col border-r bg-card md:flex', collapsed ? 'w-16' : 'w-56')}>
+    <div className="flex min-h-dvh bg-canvas">
+      <aside className={cn('store-nav sticky top-0 hidden h-dvh shrink-0 flex-col border-r md:flex', collapsed ? 'w-16' : 'w-56 xl:w-60')}>
         {navigation(false)}
       </aside>
       <Tabs className="min-w-0 flex-1" value={filter} onValueChange={value => setFilter(value as Filter)}>
-        <header className="sticky top-0 z-10 border-b bg-card/95 px-4 backdrop-blur-md lg:px-6">
-          <div className="flex flex-wrap items-center gap-2 pt-2 pb-1 md:pt-4 md:pb-2">
+        <header className="@container sticky top-0 z-10 bg-canvas/95 px-3 pb-3 backdrop-blur-xl sm:px-5 lg:px-7 lg:pb-5">
+          <div className="flex flex-wrap items-center gap-2 py-3 md:gap-3 md:pt-6 md:pb-5">
             <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
               <SheetTrigger asChild>
                 <Button variant="ghost" size="icon" className="-ml-2 md:hidden" aria-label={t('打开导航')}>
                   <Menu />
                 </Button>
               </SheetTrigger>
-              <LocalizedSheetContent side="left" className="flex w-64 flex-col gap-0 p-0 data-[state=closed]:duration-150 data-[state=open]:duration-200">
+              <LocalizedSheetContent side="left" className="store-nav flex w-64 flex-col gap-0 p-0 data-[state=closed]:duration-150 data-[state=open]:duration-200">
                 <SheetTitle className="sr-only">{t('导航')}</SheetTitle>
                 {navigation(true)}
               </LocalizedSheetContent>
             </Sheet>
             <div className="flex min-w-0 flex-1 items-center gap-1">
-              <h1 className="truncate text-lg font-semibold tracking-tight lg:text-xl">
+              <h1 className="truncate text-xl font-bold tracking-tight sm:text-2xl xl:text-[28px]">
                 {category ? t(category.label) : sectionTitle[filter]}
               </h1>
               {category && (
@@ -231,11 +237,11 @@ export default function StoreCatalog({ apps, lastCheck, checking, onCheck, store
                 </Button>
               )}
             </div>
-            <div className="order-last flex w-full gap-2 lg:order-none lg:w-auto">
-              <div className="relative min-w-0 flex-1 lg:w-52 xl:w-72">
+            <div className="order-last flex w-full gap-2 lg:order-none lg:w-auto lg:gap-3">
+              <div className="relative min-w-0 flex-1 lg:w-52 2xl:w-80">
                 <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
                 <Input ref={search} aria-label={t('搜索应用...')} placeholder={t('搜索应用...')}
-                  className="h-10 rounded-lg bg-muted/70 px-9 shadow-none md:h-9"
+                  className="h-10 rounded-xl bg-card px-9 shadow-xs focus-visible:ring-2"
                   value={query} onChange={event => setQuery(event.target.value)}
                   onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) setQuery(''); }}
                 />
@@ -248,7 +254,7 @@ export default function StoreCatalog({ apps, lastCheck, checking, onCheck, store
                 ) : <kbd className="pointer-events-none absolute top-1/2 right-2 hidden -translate-y-1/2 rounded border bg-card px-1.5 text-xs text-muted-foreground md:block">/</kbd>}
               </div>
               <Select value={sort} onValueChange={setSort}>
-                <SelectTrigger aria-label={t('排序')} className="h-10 w-auto gap-2 rounded-lg shadow-none md:h-9">
+                <SelectTrigger aria-label={t('排序')} className="h-10 w-auto gap-2 rounded-xl bg-card font-medium shadow-xs focus:ring-2">
                   <ArrowUpDown className="size-4 text-muted-foreground" /><SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -259,27 +265,29 @@ export default function StoreCatalog({ apps, lastCheck, checking, onCheck, store
                 </SelectContent>
               </Select>
             </div>
-            <Button variant="outline" className="rounded-lg px-2.5 shadow-none xl:px-4" disabled={checking} onClick={onCheck}
+            <MirrorSwitcher idle={mirrorsIdle} settingsVisible={settingsVisible} onSettings={onSettings} onSaved={onMirrorSaved}
+              operations={actions.appOperations} />
+            <Button variant="outline" className="h-10 rounded-xl bg-card px-3 font-semibold shadow-xs xl:px-4" disabled={checking} onClick={onCheck}
               title={`${t('上次检查')} ${lastChecked}`}>
               <RefreshCw className={cn(checking && 'animate-spin')} />
               <span className="sr-only xl:not-sr-only">{checking ? t('检查中...') : t('立即检查')}</span>
             </Button>
           </div>
           <TabsList aria-label={t('筛选应用')}
-            className="flex h-11 w-full justify-between gap-1 rounded-none bg-transparent p-0 sm:justify-start sm:gap-6">
+            className="flex h-11 w-full justify-between gap-0.5 rounded-[14px] bg-secondary p-1 text-secondary-foreground sm:h-12 sm:w-fit sm:gap-1">
             {filters.map(({ key, label, icon: Icon }) => {
               const count = inCategory(groups[key]).length;
               return (
                 <TabsTrigger
                   key={key} value={key} aria-label={t(label)}
                   aria-description={count === 1 ? t('1 个应用') : t('{count} 个应用', { count })}
-                  className="relative h-full gap-1 rounded-none px-0.5 text-xs transition-colors hover:text-foreground data-[state=active]:bg-transparent data-[state=active]:text-primary data-[state=active]:shadow-none sm:gap-2 sm:px-1 sm:text-sm after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:rounded-t-full data-[state=active]:after:bg-primary"
+                  className="h-full grow gap-1 rounded-[10px] px-0.5 text-xs font-semibold transition-colors hover:bg-card data-[state=active]:bg-foreground data-[state=active]:text-background sm:gap-1.5 sm:px-2 sm:text-sm @min-[36rem]:px-3 @min-[42rem]:px-4"
                 >
-                  <Icon aria-hidden className="hidden size-4 sm:block" />
+                  <Icon aria-hidden className="hidden size-4 @min-[36rem]:block" />
                   {t(label)}
-                  <span className={cn('rounded-full px-1 text-[11px] leading-4 tabular-nums sm:px-1.5 sm:text-xs sm:leading-5',
-                    filter === key ? 'bg-primary/10' : 'bg-secondary',
-                    key === 'update_available' && count > 0 && 'bg-primary text-primary-foreground')}>
+                  <span className={cn('rounded-md px-0.5 text-[11px] leading-4 tabular-nums sm:px-1.5 sm:text-xs sm:leading-5',
+                    filter === key ? 'bg-background/15' : 'bg-card',
+                    key === 'update_available' && filter !== key && count > 0 && 'bg-primary text-primary-foreground')}>
                     {count}
                   </span>
                 </TabsTrigger>
@@ -287,7 +295,7 @@ export default function StoreCatalog({ apps, lastCheck, checking, onCheck, store
             })}
           </TabsList>
         </header>
-        <main className="p-4 lg:p-6">
+        <main className="px-3 pb-6 sm:px-5 lg:px-7">
           {filters.map(({ key }) => (
             <TabsContent key={key} value={key} className="mt-0 rounded-xl">
               {children ?? (

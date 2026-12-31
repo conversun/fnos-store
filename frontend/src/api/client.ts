@@ -76,6 +76,7 @@ export interface PackageRisk {
 }
 
 export interface UpdateProgress {
+  mirror?: string;
   type?: string;
   step: string;
   code?: string;
@@ -89,9 +90,12 @@ export interface UpdateProgress {
   speed?: number;
   downloaded?: number;
   total?: number;
+  /** Ends a streamed install form lookup. */
+  wizard?: AppWizard;
 }
 
 export interface AppOperation {
+  mirror?: string;
   step: string;
   progress: number;
   message: string;
@@ -126,6 +130,69 @@ export interface SSEHandle {
   cancel: () => void;
 }
 
+async function readSSE(response: Response, onEvent: SSECallback): Promise<void> {
+  const reader = response.body?.getReader();
+  if (!reader) {
+    throw new Error(t('无响应内容'));
+  }
+
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let pendingData = '';
+
+  const dispatchPending = () => {
+    if (!pendingData) return;
+    try {
+      onEvent(JSON.parse(pendingData));
+    } catch (e) {
+      // Don't silently drop terminal events ('done' / 'error') -- log so
+      // we can debug a UI stuck in a spinner. Truncate the raw payload to
+      // avoid leaking large/sensitive data into the browser console.
+      const preview = pendingData.length > 200
+        ? pendingData.slice(0, 200) + `...(+${pendingData.length - 200} chars)`
+        : pendingData;
+      console.warn('streamSSE: failed to parse event payload', e, 'preview:', preview);
+    }
+    pendingData = '';
+  };
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+
+      for (const rawLine of lines) {
+        // Trim trailing CR so CRLF-style streams (some proxies/servers) parse correctly.
+        const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+        if (line.startsWith('data: ')) {
+          // SSE spec: multiple consecutive data: lines are joined with newline.
+          pendingData += (pendingData ? '\n' : '') + line.slice(6);
+        } else if (line === '' && pendingData) {
+          dispatchPending();
+        }
+      }
+    }
+    // EOF flush: if the stream ends after a 'data:' line but BEFORE the
+    // blank-line terminator (e.g. server killed mid-event), dispatch what
+    // we have. Without this, the final 'done' / 'error' event can be lost,
+    // leaving the UI stuck on a spinner.
+    buffer += decoder.decode();
+    if (buffer) {
+      const tail = buffer.endsWith('\r') ? buffer.slice(0, -1) : buffer;
+      if (tail.startsWith('data: ')) {
+        pendingData += (pendingData ? '\n' : '') + tail.slice(6);
+      }
+    }
+    dispatchPending();
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 /**
  * Stream a POST endpoint's SSE body.
  *
@@ -154,66 +221,7 @@ function streamSSE(url: string, onEvent: SSECallback, fingerprint?: string): SSE
       throw new Error(`${message || response.statusText.trim() || t('请求失败')} (HTTP ${response.status})`);
     }
 
-    const reader = response.body?.getReader();
-    if (!reader) {
-      throw new Error(t('无响应内容'));
-    }
-
-    const decoder = new TextDecoder();
-    let buffer = '';
-    let pendingData = '';
-
-    const dispatchPending = () => {
-      if (!pendingData) return;
-      try {
-        onEvent(JSON.parse(pendingData));
-      } catch (e) {
-        // Don't silently drop terminal events ('done' / 'error') -- log so
-        // we can debug a UI stuck in a spinner. Truncate the raw payload to
-        // avoid leaking large/sensitive data into the browser console.
-        const preview = pendingData.length > 200
-          ? pendingData.slice(0, 200) + `...(+${pendingData.length - 200} chars)`
-          : pendingData;
-        console.warn('streamSSE: failed to parse event payload', e, 'preview:', preview);
-      }
-      pendingData = '';
-    };
-
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-
-        for (const rawLine of lines) {
-          // Trim trailing CR so CRLF-style streams (some proxies/servers) parse correctly.
-          const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
-          if (line.startsWith('data: ')) {
-            // SSE spec: multiple consecutive data: lines are joined with newline.
-            pendingData += (pendingData ? '\n' : '') + line.slice(6);
-          } else if (line === '' && pendingData) {
-            dispatchPending();
-          }
-        }
-      }
-      // EOF flush: if the stream ends after a 'data:' line but BEFORE the
-      // blank-line terminator (e.g. server killed mid-event), dispatch what
-      // we have. Without this, the final 'done' / 'error' event can be lost,
-      // leaving the UI stuck on a spinner.
-      buffer += decoder.decode();
-      if (buffer) {
-        const tail = buffer.endsWith('\r') ? buffer.slice(0, -1) : buffer;
-        if (tail.startsWith('data: ')) {
-          pendingData += (pendingData ? '\n' : '') + tail.slice(6);
-        }
-      }
-      dispatchPending();
-    } finally {
-      reader.releaseLock();
-    }
+    await readSSE(response, onEvent);
   })();
 
   return { promise, cancel: () => controller.abort() };
@@ -249,7 +257,7 @@ export interface WizardItem {
   label?: string;
   helpText?: string;
   initValue?: string;
-  rules?: { required?: boolean; message?: string; min?: number }[];
+  rules?: { required?: boolean; message?: string; min?: number; max?: number; pattern?: string }[];
 }
 
 export const appDownloadUrl = (appname: string) => apiUrl(`/api/apps/${encodeURIComponent(appname)}/download`);
@@ -263,10 +271,22 @@ export function hasPackageDownload(app: AppInfo): boolean {
     || ((!app.installed || app.has_update || !!app.update_ignored) && !!availableVersionLabel(app)?.trim());
 }
 
-export const fetchWizard = async (appname: string, signal?: AbortSignal): Promise<AppWizard> => {
-  const r = await fetch(apiUrl(`/api/apps/${appname}/wizard`), { signal, cache: 'no-store' });
-  if (!r.ok) return { appname, has_wizard: false };
-  return r.json();
+/**
+ * Get an app's install form. The catalog usually answers at once; otherwise the
+ * store has to download the package first and reports how far it is.
+ */
+export const fetchWizard = async (appname: string, signal?: AbortSignal, onProgress?: SSECallback): Promise<AppWizard> => {
+  const r = await fetch(apiUrl(`/api/apps/${appname}/wizard`), {
+    signal, cache: 'no-store', headers: { Accept: 'text/event-stream, application/json' },
+  });
+  let wizard: AppWizard = { appname, has_wizard: false };
+  if (!r.ok) return wizard;
+  if (!r.headers.get('Content-Type')?.includes('text/event-stream')) return r.json();
+  await readSSE(r, event => {
+    if (event.step === 'wizard' && event.wizard) wizard = event.wizard;
+    else onProgress?.(event);
+  });
+  return wizard;
 };
 
 export const installApp = (appname: string, onEvent: SSECallback, wizard?: WizardParam[], fingerprint?: string): SSEHandle => {
@@ -331,6 +351,18 @@ export interface MirrorCheckResult {
 export interface MirrorCheckResponse {
   github_mirrors: MirrorCheckResult[];
   docker_mirrors: MirrorCheckResult[];
+}
+
+export type MirrorKind = 'github' | 'docker';
+
+export async function switchActiveDownloads(kind: MirrorKind): Promise<{ switched: string[] }> {
+  const response = await mutationFetch(apiUrl('/api/downloads/switch'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind }),
+  });
+  if (!response.ok) throw new Error(`${t('切换线路失败')} (${response.status})`);
+  return response.json();
 }
 
 export const checkMirrors = async (type?: 'github' | 'docker'): Promise<MirrorCheckResponse> => {

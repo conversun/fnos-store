@@ -4,6 +4,10 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
+  --color-canvas: hsl(var(--canvas));
+  --color-success: hsl(var(--success));
+  --color-warning: hsl(var(--warning));
+  --color-source: hsl(var(--source));
   --color-border: hsl(var(--border));
   --color-input: hsl(var(--input));
   --color-ring: hsl(var(--ring));
@@ -70,27 +74,32 @@
 }
 
 :root {
+  --canvas: 218 44% 96%;
   --background: 0 0% 100%;
-  --foreground: 222 35% 14%;
-  --card: 0 0% 100%;
-  --card-foreground: 222 35% 14%;
-  --popover: 0 0% 100%;
-  --popover-foreground: 240 10% 3.9%;
-  /* Primary uses fnOS-style blue (matches dark mode) instead of near-black,
-     so the install / update buttons read as a clear action color. */
-  --primary: 220 78% 47%;
+  --foreground: 226 51% 11%;
+  --card: var(--background);
+  --card-foreground: var(--foreground);
+  --popover: var(--background);
+  --popover-foreground: var(--foreground);
+  --primary: 224 88% 47%;
   --primary-foreground: 0 0% 100%;
-  --secondary: 216 32% 95%;
-  --secondary-foreground: 240 5.9% 10%;
-  --muted: 216 33% 95%;
-  --muted-foreground: 218 14% 40%;
-  --accent: 216 32% 95%;
-  --accent-foreground: 240 5.9% 10%;
-  --destructive: 0 84.2% 60.2%;
-  --destructive-foreground: 0 0% 98%;
-  --border: 217 23% 89%;
-  --input: 217 23% 87%;
-  --ring: 211 70% 55%;
+  --secondary: 218 40% 92%;
+  --secondary-foreground: 223 41% 22%;
+  --muted: 219 44% 95%;
+  --muted-foreground: 220 23% 31%;
+  --accent: 222 65% 93%;
+  --accent-foreground: 225 74% 30%;
+  --destructive: 350 81% 39%;
+  --destructive-foreground: 0 0% 100%;
+  --success: 163 92% 21%;
+  --warning: 29 97% 27%;
+  --source: 263 67% 40%;
+  --border: 219 28% 85%;
+  --input: 220 14% 47%;
+  --ring: var(--primary);
+  --panel-shadow: 0 1px 2px #0f225610, 0 5px 14px -8px #15295f22;
+  --panel-hover: 0 10px 25px -12px #18326540;
+  --scrim: rgb(10 20 43 / 48%);
   --chart-1: 12 76% 61%;
   --chart-2: 173 58% 39%;
   --chart-3: 197 37% 24%;
@@ -100,25 +109,32 @@
 }
 
 .dark {
-  --background: 222 20% 7%;
-  --foreground: 220 20% 94%;
-  --card: 220 17% 13%;
-  --card-foreground: 220 20% 94%;
-  --popover: 220 17% 13%;
-  --popover-foreground: 220 20% 94%;
-  --primary: 214 98% 72%;
-  --primary-foreground: 222 45% 12%;
-  --secondary: 219 16% 20%;
-  --secondary-foreground: 220 20% 94%;
-  --muted: 222 16% 15%;
-  --muted-foreground: 218 13% 70%;
-  --accent: 219 16% 20%;
-  --accent-foreground: 220 20% 94%;
-  --destructive: 0 62.8% 40%;
-  --destructive-foreground: 0 0% 98%;
-  --border: 218 13% 23%;
-  --input: 218 13% 29%;
-  --ring: 211 70% 55%;
+  --canvas: 224 34% 8%;
+  --background: 222 29% 14%;
+  --foreground: 216 65% 98%;
+  --card: var(--background);
+  --card-foreground: var(--foreground);
+  --popover: 222 29% 16%;
+  --popover-foreground: var(--foreground);
+  --primary: 216 100% 75%;
+  --primary-foreground: 225 80% 12%;
+  --secondary: 221 27% 23%;
+  --secondary-foreground: var(--foreground);
+  --muted: 222 30% 19%;
+  --muted-foreground: 218 37% 83%;
+  --accent: 220 36% 24%;
+  --accent-foreground: 214 98% 91%;
+  --destructive: 350 96% 78%;
+  --destructive-foreground: 350 71% 12%;
+  --success: 160 74% 68%;
+  --warning: 39 100% 72%;
+  --source: 263 100% 84%;
+  --border: 220 23% 30%;
+  --input: 218 24% 61%;
+  --ring: var(--primary);
+  --panel-shadow: 0 2px 5px #0003;
+  --panel-hover: 0 10px 22px -8px #0006;
+  --scrim: rgb(2 6 18 / 72%);
   --chart-1: 220 70% 50%;
   --chart-2: 160 60% 45%;
   --chart-3: 30 80% 55%;
@@ -132,7 +148,8 @@
   }
   body {
     @apply bg-background text-foreground;
-    font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+    font-optical-sizing: auto;
   }
   button:not(:disabled), a[href] {
     cursor: pointer;
@@ -151,3 +168,81 @@
     -webkit-overflow-scrolling: touch;
   }
 }
+
+/* Navigation stays dark in both themes, including the portalled mobile sheet. */
+.store-nav {
+  --foreground: 217 80% 97%;
+  --muted-foreground: 217 39% 79%;
+  --border: 218 28% 30%;
+  --accent: 222 38% 24%;
+  --accent-foreground: 0 0% 100%;
+  --ring: 198 95% 76%;
+  --color-muted-foreground: hsl(var(--muted-foreground));
+  --color-border: hsl(var(--border));
+  --color-accent: hsl(var(--accent));
+  --color-accent-foreground: hsl(var(--accent-foreground));
+  color: hsl(var(--foreground));
+  background: radial-gradient(ellipse 120% 45% at 0 0, #25447a88, transparent), #101c36;
+}
+.dark .store-nav {
+  background: radial-gradient(ellipse 120% 45% at 0 0, #20387175, transparent), #091125;
+}
+.store-nav button[aria-pressed="true"] {
+  background: #3066ee;
+  color: #fff;
+  box-shadow: inset 0 0 0 1px #88b7ff, 0 3px 12px #0002;
+}
+.store-nav button[aria-pressed="true"]:hover { background: #295de0; }
+.store-nav button:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
+.store-card {
+  box-shadow: var(--panel-shadow);
+  transition: box-shadow 160ms ease, border-color 160ms ease;
+}
+@media (hover: hover) {
+  .store-card:hover { box-shadow: var(--panel-hover); border-color: var(--color-input); }
+}
+.store-action {
+  box-shadow: inset 0 1px 0 #ffffff30, 0 2px 4px #15368821;
+  transition: background-color 140ms ease, transform 120ms ease;
+}
+.store-action:focus-visible, [role="dialog"] button:focus-visible, [role="alertdialog"] button:focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .store-action:not(:disabled):active { transform: scale(.97); }
+}
+.store-action:disabled {
+  color: var(--color-muted-foreground);
+  background: var(--color-secondary);
+  opacity: 1;
+  box-shadow: none;
+}
+[role="progressbar"]:not([aria-valuenow])::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--color-primary);
+  width: 35%;
+  translate: 95% 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [role="progressbar"]:not([aria-valuenow])::after {
+    animation: loading-bar 1.25s ease-in-out infinite;
+  }
+  @keyframes loading-bar {
+    from { translate: -100% 0; }
+    to { translate: 290% 0; }
+  }
+}
+/* Radix puts each scrim immediately before its panel. */
+[data-state].fixed.inset-0:has(+ :is([role="alertdialog"], [role="dialog"])) {
+  background: var(--scrim);
+  backdrop-filter: blur(5px);
+}
+:is([role="dialog"], [role="alertdialog"]):not(.store-nav) {
+  border-radius: 1.25rem;
+  box-shadow: 0 22px 70px -16px #050f3059;
+  width: min(calc(100% - 2rem), 32rem);
+}
+[role="combobox"] > svg:last-child { opacity: 1; color: var(--color-muted-foreground); }

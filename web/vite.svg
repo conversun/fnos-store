@@ -1,17 +1,21 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <linearGradient id="blue" x2=".5" y2="1">
-    <stop stop-color="#6ba2f9"/><stop offset="1" stop-color="#2c60d9"/>
-  </linearGradient>
-  <rect width="32" height="32" rx="7" fill="url(#blue)"/>
-  <g fill="#f8faff">
-    <rect x="6.5" y="6.5" width="5" height="5" rx="1.2"/>
-    <rect x="13.5" y="6.5" width="5" height="5" rx="1.2" fill="#ffda44"/>
-    <rect x="20.5" y="6.5" width="5" height="5" rx="1.2" fill="#6bc578"/>
-    <rect x="6.5" y="13.5" width="5" height="5" rx="1.2" fill="#f76a71"/>
-    <rect x="13.5" y="13.5" width="5" height="5" rx="1.2"/>
-    <rect x="20.5" y="13.5" width="5" height="5" rx="1.2" fill="#50beee"/>
-    <rect x="6.5" y="20.5" width="5" height="5" rx="1.2" fill="#af86ff"/>
-    <rect x="13.5" y="20.5" width="5" height="5" rx="1.2" fill="#ff885e"/>
-    <rect x="20.5" y="20.5" width="5" height="5" rx="1.2"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>fnOS Apps</title>
+  <defs>
+    <linearGradient id="blue" x1="0.18" y1="0" x2="0.72" y2="1">
+      <stop stop-color="#58b5ff"/><stop offset=".45" stop-color="#2872fc"/><stop offset="1" stop-color="#153ec6"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="0" y1="0" x2=".35" y2="1">
+      <stop stop-color="#fff"/><stop offset="1" stop-color="#e4f1ff"/>
+    </linearGradient>
+    <path id="bag" d="M73 78h110c12 0 21 8 22 20l9 91c2 17-11 30-28 30H70c-17 0-30-13-28-30l9-91c1-12 10-20 22-20Z"/>
+  </defs>
+  <rect x="3" y="3" width="250" height="250" rx="59" fill="url(#blue)"/>
+  <rect x="5" y="5" width="246" height="246" rx="57" fill="none" stroke="#fff" stroke-opacity=".24" stroke-width="4"/>
+  <path d="M89 88V76a39 39 0 0 1 78 0v12" stroke="#fff" stroke-width="17" fill="none"/>
+  <use href="#bag" y="7" fill="#132690" fill-opacity=".36"/>
+  <use href="#bag" fill="url(#paper)"/>
+  <rect x="83" y="104" width="40" height="40" rx="10" fill="#2362eb"/>
+  <rect x="133" y="104" width="40" height="40" rx="10" fill="#ffad16" transform="rotate(12 153 124)"/>
+  <rect x="83" y="154" width="40" height="40" rx="10" fill="#f55468"/>
+  <rect x="133" y="154" width="40" height="40" rx="10" fill="#08ae97"/>
 </svg>

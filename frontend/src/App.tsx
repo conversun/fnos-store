@@ -2,11 +2,12 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { RefreshCw, Settings, Loader2, CircleX, CircleCheck, WifiOff, ExternalLink } from 'lucide-react';
 import { Button } from './components/ui/button';
 import StoreCatalog from './components/StoreCatalog';
+import { switchActiveDownloads, type MirrorKind } from './api/client';
 import { AppIcon } from './components/AppIcon';
 import AppDetailDialog from './components/AppDetailDialog';
 import ProgressOverlay from './components/ProgressOverlay';
 import SettingsDialog from './components/SettingsDialog';
-import WizardDialog from './components/WizardDialog';
+import WizardDialog, { type WizardProgress } from './components/WizardDialog';
 import PackageRiskDialog from './components/PackageRiskDialog';
 import { ManualDownloadButton } from './components/ManualDownloadButton';
 import { storeAppName, fetchApps, triggerCheck, installApp, updateApp, uninstallApp, cleanupApp, fetchStatus, fetchStoreUpdate, triggerStoreUpdate, reloadApps, ignoreUpdate, unignoreUpdate, fetchWizard } from './api/client';
@@ -105,7 +106,7 @@ const App: React.FC = () => {
 
   const [appOperations, setAppOperations] = useState<Map<string, AppOperation>>(new Map());
   const [selfUpdateActive, setSelfUpdateActive] = useState(false);
-  const [selfUpdateState, setSelfUpdateState] = useState<{message: string; progress: number; speed?: number; downloaded?: number; total?: number} | null>(null);
+  const [selfUpdateState, setSelfUpdateState] = useState<{message: string; progress: number; speed?: number; downloaded?: number; total?: number; mirror?: string} | null>(null);
   // selfUpdateActiveRef tracks whether the self-update OVERLAY should be shown.
   // It can be set optimistically (handleStoreUpdate sets it BEFORE the SSE opens).
   // selfUpdateRestartSeenRef tracks whether the backend has actually emitted the
@@ -132,9 +133,12 @@ const App: React.FC = () => {
   // native App Center does. Previously the store silently accepted defaults,
   // so an app needing a token or password came up misconfigured.
   const wizardRequest = useRef<AbortController | null>(null);
+  const wizardQueue = useRef(Promise.resolve());
+  const wizardWaiting = useRef(new Set<string>());
   const [wizard, setWizard] = useState<{
     app: AppInfo;
     definition: AppWizard | null;
+    progress?: WizardProgress;
     submit?: (params: WizardParam[]) => void;
   } | null>(null);
   const [detail, setDetail] = useState<{ app: AppInfo; trigger: HTMLButtonElement } | null>(null);
@@ -320,6 +324,7 @@ const App: React.FC = () => {
 
     setAppOp(appname, {
       step: data.step || 'processing',
+      mirror: data.mirror,
       progress: data.progress || 0,
       message: data.message || stepText(data.step),
       speed: data.speed,
@@ -340,6 +345,33 @@ const App: React.FC = () => {
     } finally {
       setChecking(false);
     }
+  };
+
+  const onMirrorSaved = (kind: MirrorKind) => {
+    const stage = kind === 'github' ? 'downloading' : 'pulling';
+    const running = [...appOperationsRef.current.values()].some(op => op.step === stage);
+    const title = t('已切换 {name} 线路', { name: kind === 'github' ? 'GitHub' : 'Docker' });
+    const id = `mirror-${kind}`;
+    if (!running) {
+      toast.success(title, { id });
+      return;
+    }
+    toast.info(title, {
+      id, duration: 15000,
+      description: t('进行中的下载继续使用原线路'),
+      action: {
+        label: t('立即切换'),
+        onClick: async () => {
+          try {
+            const { switched } = await switchActiveDownloads(kind);
+            if (switched.length) toast.success(t('已切换 {count} 个下载任务', { count: switched.length }));
+            else toast.info(t('没有可切换的下载任务'));
+          } catch {
+            toast.error(t('切换线路失败'));
+          }
+        },
+      },
+    });
   };
 
   const runAppOperation = useCallback(async (
@@ -399,15 +431,18 @@ const App: React.FC = () => {
     }
   }, [clearSelfUpdate, confirmPackage, createSSEHandler, setAppOp]);
 
-  const handleInstall = useCallback(async (app: AppInfo) => {
-    if (appOperationsRef.current.has(app.appname)) return;
-    // Probe for an install form first. A lookup failure must never block
-    // installing, so anything unexpected falls through to a plain install.
-    wizardRequest.current?.abort();
-    const request = new AbortController();
-    wizardRequest.current = request;
-    setWizard({ app, definition: null });
-    const w = await fetchWizard(app.appname, request.signal).catch(() => null);
+  const askAndInstall = useCallback(async (app: AppInfo, request: AbortController) => {
+    // Most lookups are answered from the catalog; do not flash a dialog for them.
+    const showLoading = setTimeout(() => {
+      if (!request.signal.aborted) setWizard(current => current ?? { app, definition: null });
+    }, 250);
+    // A lookup failure must never block installing, so anything unexpected
+    // falls through to a plain install.
+    const w = await fetchWizard(app.appname, request.signal, ({ step, progress, downloaded, total, speed, mirror }) => {
+      if (request.signal.aborted || (step !== 'downloading' && step !== 'preparing')) return;
+      setWizard({ app, definition: null, progress: { step, progress, downloaded, total, speed, mirror } });
+    }).catch(() => null);
+    clearTimeout(showLoading);
     if (request.signal.aborted) return;
     setWizard(null);
     let fingerprint: string | undefined;
@@ -415,19 +450,36 @@ const App: React.FC = () => {
       fingerprint = await confirmPackage(app, 'install', w);
       if (!fingerprint || request.signal.aborted) return;
     }
+    let params: WizardParam[] | undefined;
     if (w?.has_wizard && (w.content?.length ?? 0) > 0) {
-      setWizard({
-        app, definition: w,
-        submit: params => {
-          if (request.signal.aborted) return;
-          setWizard(null);
-          void runAppOperation(app, 'install', params, fingerprint);
-        },
+      params = await new Promise<WizardParam[] | undefined>(resolve => {
+        request.signal.addEventListener('abort', () => resolve(undefined), { once: true });
+        setWizard({ app, definition: w, submit: resolve });
       });
-      return;
+      if (request.signal.aborted) return;
+      setWizard(null);
     }
-    void runAppOperation(app, 'install', undefined, fingerprint);
+    void runAppOperation(app, 'install', params, fingerprint);
   }, [confirmPackage, runAppOperation]);
+
+  // Lookups share one dialog, so a second app waits for the first one's form
+  // instead of replacing it.
+  const handleInstall = useCallback((app: AppInfo) => {
+    const waiting = wizardWaiting.current;
+    if (appOperationsRef.current.has(app.appname) || waiting.has(app.appname)) return;
+    waiting.add(app.appname);
+    wizardQueue.current = wizardQueue.current.then(async () => {
+      const request = new AbortController();
+      wizardRequest.current = request;
+      try {
+        await askAndInstall(app, request);
+      } catch (error) {
+        console.error(error);
+      } finally {
+        waiting.delete(app.appname);
+      }
+    });
+  }, [askAndInstall]);
 
   const handleUpdate = useCallback((app: AppInfo) => runAppOperation(app, 'update'), [runAppOperation]);
 
@@ -544,6 +596,7 @@ const App: React.FC = () => {
       }
       setSelfUpdateState({
         message: stepText(data.step),
+        mirror: data.mirror,
         progress: data.progress || 0,
         speed: data.speed,
         downloaded: data.downloaded,
@@ -585,6 +638,10 @@ const App: React.FC = () => {
         onCheck={handleCheck}
         storeHasUpdate={storeHasUpdate}
         onSettings={() => setSettingsVisible(true)}
+        settingsVisible={settingsVisible}
+        mirrorsIdle={loadStatus === 'loaded' && !wizard && !selfUpdateActive &&
+          ![...appOperations.values()].some(op => op.step === 'downloading' || op.step === 'pulling')}
+        onMirrorSaved={onMirrorSaved}
         onInstall={handleInstall}
         onUpdate={handleUpdate}
         onUninstall={handleUninstall}
@@ -595,9 +652,9 @@ const App: React.FC = () => {
         appOperations={appOperations}
       >
         {loadStatus === 'loaded' ? null : loadStatus === 'loading' ? (
-          <div className="flex flex-col items-center justify-center h-64">
-            <Loader2 className="h-8 w-8 animate-spin text-muted-foreground mb-4" />
-            <p className="text-sm text-muted-foreground">{t('正在加载应用列表...')}</p>
+          <div role="status" className="flex min-h-64 flex-col items-center justify-center gap-4">
+            <Loader2 className="size-9 animate-spin text-primary" />
+            <p className="text-sm font-semibold">{t('正在加载应用列表...')}</p>
           </div>
         ) : (
           <div className="flex flex-col items-center justify-center h-64 max-w-sm mx-auto">
@@ -613,7 +670,7 @@ const App: React.FC = () => {
                   {msg.status === 'info' && i === loadMessages.length - 1 ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin text-primary shrink-0" />
                   ) : msg.status === 'success' ? (
-                    <CircleCheck className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                    <CircleCheck className="h-3.5 w-3.5 text-success shrink-0" />
                   ) : msg.status === 'error' ? (
                     <CircleX className="h-3.5 w-3.5 text-destructive shrink-0" />
                   ) : (
@@ -621,7 +678,7 @@ const App: React.FC = () => {
                   )}
                   <span className={cn(
                     msg.status === 'error' ? 'text-destructive' :
-                    msg.status === 'success' ? 'text-emerald-500' :
+                    msg.status === 'success' ? 'text-success' :
                     'text-muted-foreground'
                   )}>{localizeMessage(msg.text)}</span>
                 </div>
@@ -649,6 +706,7 @@ const App: React.FC = () => {
           message={selfUpdateState.message}
           progress={selfUpdateState.progress}
           speed={selfUpdateState.speed}
+          mirror={selfUpdateState.mirror}
           downloaded={selfUpdateState.downloaded}
           total={selfUpdateState.total}
         />
@@ -659,6 +717,7 @@ const App: React.FC = () => {
             visible={settingsVisible}
             onClose={() => setSettingsVisible(false)}
             onStoreUpdate={handleStoreUpdate}
+            onMirrorSaved={onMirrorSaved}
         />
       )}
 
@@ -667,6 +726,7 @@ const App: React.FC = () => {
           appDisplayName={wizard.app.display_name}
           wizard={wizard.definition}
           loading={!wizard.definition}
+          progress={wizard.progress}
           onCancel={() => {
             wizardRequest.current?.abort();
             setWizard(null);
@@ -678,6 +738,7 @@ const App: React.FC = () => {
       {packagePrompt && !wizard && !selfUpdateActive && (
         <PackageRiskDialog
           key={packagePrompt.id}
+          appDisplayName={apps.find(app => app.appname === packagePrompt.risk.appname)?.display_name}
           operation={packagePrompt.operation}
           risk={packagePrompt.risk}
           onDecision={accepted => {
@@ -744,8 +805,8 @@ const App: React.FC = () => {
                 <div className="flex-1 min-w-0">
                   <DialogTitle className="text-base">{successInfo.app.display_name}</DialogTitle>
                   <div className="flex items-center gap-1.5 mt-1">
-                    <CircleCheck className="h-3.5 w-3.5 text-emerald-500" />
-                    <span className="text-sm text-emerald-600">
+                    <CircleCheck className="h-3.5 w-3.5 text-success" />
+                    <span className="text-sm text-success">
                       {successInfo.operation === 'install' ? t('安装成功') : t('更新成功')}
                     </span>
                   </div>

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { fetchSettings, updateSettings, fetchStoreUpdate, storeAppName, checkMirrors, type MirrorOption, type MirrorCheckResult, type VolumeOption } from '../api/client';
-import type { StoreUpdateInfo } from '../api/client';
+import type { StoreUpdateInfo, MirrorKind, Settings } from '../api/client';
 import {
   Dialog,
   DialogHeader,
@@ -30,6 +30,7 @@ interface SettingsDialogProps {
   visible: boolean;
   onClose: () => void;
   onStoreUpdate?: () => void;
+  onMirrorSaved?: (kind: MirrorKind) => void;
 }
 
 function formatBytes(bytes: number): string {
@@ -42,9 +43,9 @@ function formatBytes(bytes: number): string {
 
 function latencyColor(result: MirrorCheckResult): string {
   if (result.status !== 'ok') return 'text-muted-foreground';
-  if (result.latency_ms <= 1000) return 'text-green-600';
-  if (result.latency_ms <= 3000) return 'text-yellow-600';
-  return 'text-red-500';
+  if (result.latency_ms <= 1000) return 'text-success';
+  if (result.latency_ms <= 3000) return 'text-warning';
+  return 'text-destructive';
 }
 
 function latencyText(result: MirrorCheckResult): string {
@@ -57,6 +58,7 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({
   visible,
   onClose,
   onStoreUpdate,
+  onMirrorSaved,
 }) => {
   useLocale();
   const [interval, setInterval] = useState<number>(24);
@@ -83,6 +85,7 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({
   // Remember the last non-direct selection so toggling back ON restores it
   const prevMirrorRef = useRef<string>('gh-proxy');
   const prevDockerMirrorRef = useRef<string>('daocloud');
+  const initial = useRef<Settings | null>(null);
 
   const githubEnabled = mirror !== 'direct';
   const dockerEnabled = dockerMirror !== 'direct';
@@ -109,6 +112,7 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({
           fetchStoreUpdate()
         ]);
         if (cancelled) return;
+        initial.current = settings;
         setInterval(settings.check_interval_hours);
         setAccessProtection(settings.access_protection ?? false);
         setAccessToken(undefined);
@@ -204,6 +208,11 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({
         install_volume: installVolume,
       });
       onClose();
+      const previous = initial.current;
+      if (previous && (previous.mirror !== mirror ||
+        (mirror === 'custom' && previous.custom_github_mirror !== customGithubMirror))) onMirrorSaved?.('github');
+      if (previous && (previous.docker_mirror !== dockerMirror ||
+        (dockerMirror === 'custom' && previous.custom_docker_mirror !== customDockerMirror))) onMirrorSaved?.('docker');
       if (accessToken !== undefined) window.location.reload();
     } catch (error) {
       console.error('Failed to save settings:', error);
@@ -229,7 +238,7 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({
             <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
           </div>
         ) : (
-          <div className="space-y-6 py-4 overflow-y-auto flex-1 min-h-0">
+          <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-1 py-2">
             <fieldset className="flex flex-col gap-2">
               <legend className="text-sm font-medium">{t('访问保护')}</legend>
               <p className="text-xs text-muted-foreground">
@@ -467,7 +476,7 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({
           </div>
         )}
 
-        <DialogFooter className="shrink-0">
+        <DialogFooter className="shrink-0 flex-row justify-end gap-2 border-t pt-4 sm:space-x-0">
           <Button variant="outline" onClick={onClose} disabled={saving}>
             {t('取消')}
           </Button>

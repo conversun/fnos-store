@@ -17,7 +17,7 @@ export function ManualDownloadButton({ appname, prominent, className, onDownload
       asChild
       variant={prominent ? 'default' : 'ghost'}
       size={prominent ? 'default' : 'sm'}
-      className={cn('rounded-full', !prominent && 'gap-1.5 px-2.5 text-muted-foreground hover:text-primary', className)}
+      className={cn('rounded-xl', prominent ? 'store-action font-semibold' : 'gap-1.5 px-2 text-[13px] font-medium text-muted-foreground underline-offset-4 hover:text-primary hover:underline', className)}
     >
       <a href={appDownloadUrl(appname)} download aria-description={appname} onClick={onDownload}>
         <Download data-icon="inline-start" aria-hidden />

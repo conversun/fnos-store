@@ -1,8 +1,10 @@
 package api
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"fnos-store/internal/config"
 	"fnos-store/internal/core"
@@ -233,15 +235,53 @@ func (s *Server) handleGetWizard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	wizard, err := s.pipeline.fetchWizard(platform.WithPackageConfirmation(r.Context(), appName, ""), app)
+	// Without the catalog's copy, finding out whether an app has a form takes
+	// its whole package, so clients that can show progress ask for a stream.
+	var stream *sseStream
+	if strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
+		var err error
+		if stream, err = newSSEStream(w, r, appName); err != nil {
+			writeAPIError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	reply := func(wizard any) {
+		if stream != nil {
+			_ = stream.sendProgress(progressPayload{Step: "wizard", Wizard: wizard})
+			return
+		}
+		writeJSON(w, http.StatusOK, wizard)
+	}
+
+	if wizard := catalogWizard(app); wizard != nil {
+		reply(wizard)
+		return
+	}
+
+	wizard, err := s.pipeline.fetchWizard(platform.WithPackageConfirmation(r.Context(), appName, ""), stream, app)
 	if err != nil {
 		// A wizard lookup failure must not block installing: fall back to
 		// "no wizard" so the user can still install with defaults, exactly as
 		// before this feature existed.
-		writeJSON(w, http.StatusOK, map[string]any{
+		reply(map[string]any{
 			"appname": appName, "has_wizard": false, "error": err.Error(),
 		})
 		return
 	}
-	writeJSON(w, http.StatusOK, wizard)
+	reply(wizard)
+}
+
+// catalogWizard answers from the catalog, sparing the user the wait for the
+// package. Signature and dependency checks still run on the real package
+// during the install. It returns nil when the catalog has no usable answer.
+func catalogWizard(app core.AppInfo) *platform.AppWizard {
+	var steps []json.RawMessage
+	if json.Unmarshal(app.InstallWizard, &steps) != nil || steps == nil {
+		return nil
+	}
+	wizard := &platform.AppWizard{AppName: app.AppName, Version: app.LatestVersion, HasWizard: len(steps) > 0}
+	if wizard.HasWizard {
+		wizard.Content = app.InstallWizard
+	}
+	return wizard
 }

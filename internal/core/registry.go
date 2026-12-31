@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"fnos-store/internal/source"
 	"sort"
 	"strings"
@@ -53,6 +54,7 @@ type AppInfo struct {
 	LinkOnly            bool
 	SHA256              string
 	Size                int64
+	InstallWizard       json.RawMessage
 }
 
 type Registry struct {
@@ -110,6 +112,7 @@ func (r *Registry) Merge(local []Manifest, remote []source.RemoteApp, installedT
 			LinkOnly:        item.LinkOnly,
 			SHA256:          item.SHA256,
 			Size:            item.Size,
+			InstallWizard:   item.InstallWizard,
 		}
 
 		if ports := ParseServicePortSpec(app.ServicePortSpec); len(ports) > 0 {

@@ -72,12 +72,19 @@ function collectPosts(page: Page) {
 async function expectRisk(page: Page, expected = risk) {
   const modal = page.getByRole('alertdialog', { name: '此安装包未签名' });
   await expect(modal).toHaveAccessibleDescription(/数据泄露或丢失.*核对指纹/);
-  await expect(modal.getByRole('button', { name: '取消' })).toBeFocused();
+  await expect(modal).toBeFocused();
+  await expect(modal.getByRole('button', { name: '取消' })).not.toBeFocused();
+  await expect(modal.getByRole('button', { name: /我了解风险/ })).not.toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(modal).toBeVisible();
+  await expect(modal.getByText(expected.fingerprint)).toBeHidden();
+  await modal.locator('summary').click();
   for (const value of Object.values(expected)) {
     await expect(modal.getByText(value, { exact: true })).toBeVisible();
   }
   // Check the final layout after the dialog's entrance animation, including
   // clipping by its scroll container on narrow screens.
+  await modal.getByText(expected.fingerprint).scrollIntoViewIfNeeded();
   await expect(modal.getByText(expected.fingerprint)).toBeInViewport({ ratio: 1 });
   return modal;
 }
@@ -145,7 +152,7 @@ for (const restartSeen of [false, true]) {
   });
 }
 
-test('wizard risk defaults to cancel, discards consent on form cancellation and binds a single install', async ({ page }) => {
+test('wizard risk starts neutral, discards consent on form cancellation and binds a single install', async ({ page }) => {
   const posts = collectPosts(page);
   await page.route('**/api/apps/new/wizard', route => route.fulfill({ json: {
     appname: 'new', has_wizard: true, content: form, requires_package_confirmation: true, package_risk: risk,
@@ -156,6 +163,10 @@ test('wizard risk defaults to cancel, discards consent on form cancellation and 
   await install.click();
   const modal = await expectRisk(page);
   await expect(modal.getByRole('link', { name: '下载FPK', exact: true })).toHaveAttribute('href', '/api/apps/new/download');
+  await page.keyboard.press('Tab');
+  await expect(modal.getByRole('link', { name: '下载FPK' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(modal.getByRole('button', { name: '取消' })).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(modal).toHaveCount(0);
   await install.click();
@@ -267,7 +278,7 @@ test('concurrent updates keep separate prompts and send only the chosen fingerpr
   await expect(modal.getByText(second.fingerprint)).toBeVisible();
   await modal.getByRole('button', { name: '我了解风险，继续更新' }).click();
   await expectRisk(page, first);
-  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
   await expect(page.getByText('更新成功')).toBeVisible();
   expect(posts.map(post => post.headers()[header])).toEqual([undefined, undefined, second.fingerprint]);
   expect(posts[2].url()).toBe(posts[1].url());

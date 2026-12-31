@@ -117,6 +117,7 @@ func (s *Server) routes() {
 	s.Mux.HandleFunc("GET /api/store-update", s.handleGetStoreUpdate)
 	s.Mux.HandleFunc("POST /api/store-update", s.handlePostStoreUpdate)
 	s.Mux.HandleFunc("POST /api/mirrors/check", s.handleCheckMirrors)
+	s.Mux.HandleFunc("POST /api/downloads/switch", s.handleSwitchDownloads)
 	s.Mux.HandleFunc("/", s.handleSPA)
 }
 

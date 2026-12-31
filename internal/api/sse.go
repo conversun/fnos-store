@@ -20,6 +20,11 @@ type progressPayload struct {
 	Speed       int64                 `json:"speed,omitempty"`
 	Downloaded  int64                 `json:"downloaded,omitempty"`
 	Total       int64                 `json:"total,omitempty"`
+	// Mirror is the source a transfer is actually using, which can differ from
+	// the setting after a fallback or while an older transfer finishes.
+	Mirror string `json:"mirror,omitempty"`
+	// Wizard ends a streamed wizard lookup.
+	Wizard any `json:"wizard,omitempty"`
 }
 
 type sseStream struct {

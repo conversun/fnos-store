@@ -39,6 +39,7 @@ type installPipeline struct {
 	appsDir    string
 	configMgr  *config.Manager
 	cacheStore cacheTagStore
+	transfers  sourceSwitch
 }
 
 type cacheTagStore interface {
@@ -72,12 +73,29 @@ func (p *installPipeline) downloadFpk(ctx context.Context, stream *sseStream, ap
 		return "", errors.New("下载地址无效")
 	}
 
-	_ = stream.sendProgress(progressPayload{Step: "downloading", Progress: 0, Message: "正在下载..."})
+	var fpkPath string
+	err := p.transfers.run(ctx, transferGitHub, app.AppName, func(ctx context.Context) error {
+		var err error
+		fpkPath, err = p.downloadFpkOnce(ctx, stream, app, fileName)
+		return err
+	})
+	return fpkPath, err
+}
+
+func (p *installPipeline) downloadFpkOnce(ctx context.Context, stream *sseStream, app core.AppInfo, fileName string) (string, error) {
+	cfg := p.mirrorConfig()
+	req := p.downloadRequest(app, fileName)
+	mirror := config.GitHubSourceLabel(req.URLs[0], cfg)
+	_ = stream.sendProgress(progressPayload{Step: "downloading", Message: "正在下载...", Mirror: mirror})
 
 	startTime := time.Now()
 	var lastSend time.Time
+	req.OnSource = func(url string) {
+		mirror = config.GitHubSourceLabel(url, cfg)
+		startTime = time.Now()
+	}
 
-	fpkPath, err := p.downloads.Download(ctx, p.downloadRequest(app, fileName), func(downloaded, total int64) {
+	return p.downloads.Download(ctx, req, func(downloaded, total int64) {
 		if total <= 0 {
 			return
 		}
@@ -105,10 +123,9 @@ func (p *installPipeline) downloadFpk(ctx context.Context, stream *sseStream, ap
 			Speed:      speed,
 			Downloaded: downloaded,
 			Total:      total,
+			Mirror:     mirror,
 		})
 	})
-
-	return fpkPath, err
 }
 
 // requireSafeUpgrade refuses an update on fnOS builds where the upgrade path
@@ -681,14 +698,15 @@ func (p *installPipeline) dockerPull(ctx context.Context, stream *sseStream, fpk
 		return nil
 	}
 
-	cfg := p.mirrorConfig()
 	for i, image := range images {
 		msg := "正在拉取 Docker 镜像..."
 		if len(images) > 1 {
 			msg = fmt.Sprintf("正在拉取 Docker 镜像 (%d/%d)...", i+1, len(images))
 		}
-		_ = stream.sendProgress(progressPayload{Step: "pulling", Progress: 0, Message: msg})
-		if err := pullImage(ctx, engine, stream, image, cfg, msg); err != nil {
+		if err := p.transfers.run(ctx, transferDocker, app.AppName, func(ctx context.Context) error {
+			_ = stream.sendProgress(progressPayload{Step: "pulling", Progress: 0, Message: msg})
+			return pullImage(ctx, engine, stream, image, p.mirrorConfig(), msg)
+		}); err != nil {
 			return err
 		}
 	}
@@ -782,11 +800,19 @@ func (p *installPipeline) runStandard(ctx context.Context, stream *sseStream, op
 		_ = stream.sendError(err.Error())
 		return
 	}
-	defer os.Remove(fpkPath)
+	// The user is about to be asked to confirm this very package, and the
+	// retry can then use it instead of downloading it again.
+	awaitingConfirmation := false
+	defer func() {
+		if !awaitingConfirmation {
+			os.Remove(fpkPath)
+		}
+	}()
 
 	if app.AppType == "docker" {
 		if route != routeInstallLocal {
 			if err := p.preflightStagedPackage(ctx, fpkPath); err != nil {
+				awaitingConfirmation = errors.Is(err, platform.ErrPackageConfirmationRequired)
 				_ = stream.sendOperationError(err)
 				return
 			}
@@ -842,6 +868,7 @@ func (p *installPipeline) runStandard(ctx context.Context, stream *sseStream, op
 	}
 
 	if err := runWithVirtualProgress(ctx, stream, "installing", "正在安装...", installStep); err != nil {
+		awaitingConfirmation = errors.Is(err, platform.ErrPackageConfirmationRequired)
 		_ = stream.sendOperationError(err)
 		return
 	}
@@ -897,7 +924,12 @@ func (p *installPipeline) runSelfUpdate(ctx context.Context, stream *sseStream, 
 		_ = stream.sendError(err.Error())
 		return
 	}
-	defer os.Remove(fpkPath)
+	awaitingConfirmation := false
+	defer func() {
+		if !awaitingConfirmation {
+			os.Remove(fpkPath)
+		}
+	}()
 
 	volume, err := p.resolveVolumeFor("update", app.AppName)
 	if err != nil {
@@ -911,6 +943,7 @@ func (p *installPipeline) runSelfUpdate(ctx context.Context, stream *sseStream, 
 	}
 
 	if err := p.preflightStagedPackage(ctx, fpkPath); err != nil {
+		awaitingConfirmation = errors.Is(err, platform.ErrPackageConfirmationRequired)
 		_ = stream.sendOperationError(err)
 		return
 	}
@@ -986,22 +1019,40 @@ func (p *installPipeline) downloadRequest(app core.AppInfo, fileName string) cor
 }
 
 // fetchWizard downloads an app's package and reads the install-time form it
-// declares, without installing anything.
+// declares, without installing anything. A stream, when given, follows the
+// download, which is what the user waits for.
 //
-// The install that follows downloads our own packages again: they are mostly
-// under 1 MB and the catalog has no digest that would prove a kept copy is
-// current. Third-party packages can exceed 100 MB and do carry a digest, so
-// theirs stays on disk for the install to verify and reuse; if the user
+// The package stays on disk for the install to verify and reuse; if the user
 // cancels, CleanupStaleTmpFiles removes it later.
-func (p *installPipeline) fetchWizard(ctx context.Context, app core.AppInfo) (*platform.AppWizard, error) {
-	fpkPath, err := p.downloadFpkQuiet(ctx, app)
+func (p *installPipeline) fetchWizard(ctx context.Context, stream *sseStream, app core.AppInfo) (*platform.AppWizard, error) {
+	for retried := false; ; retried = true {
+		wizard, fpkPath, err := p.fetchWizardOnce(ctx, stream, app)
+		if err == nil || fpkPath == "" || retried || ctx.Err() != nil {
+			return wizard, err
+		}
+		// Another user's install of the same app may have finished with the
+		// shared file while this lookup waited for the daemon. Reporting that
+		// as "no form" would install with defaults nobody chose.
+		if _, statErr := os.Stat(fpkPath); !errors.Is(statErr, os.ErrNotExist) {
+			return nil, err
+		}
+	}
+}
+
+func (p *installPipeline) fetchWizardOnce(ctx context.Context, stream *sseStream, app core.AppInfo) (*platform.AppWizard, string, error) {
+	var fpkPath string
+	var err error
+	if stream == nil {
+		fpkPath, err = p.downloadFpkQuiet(ctx, app)
+	} else {
+		fpkPath, err = p.downloadFpk(ctx, stream, app)
+		_ = stream.sendProgress(progressPayload{Step: "preparing", Message: "正在读取安装选项..."})
+	}
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	if app.SHA256 == "" {
-		defer os.Remove(fpkPath)
-	}
-	return p.readStagedWizard(ctx, fpkPath)
+	wizard, err := p.readStagedWizard(ctx, fpkPath)
+	return wizard, fpkPath, err
 }
 
 func (p *installPipeline) preflightStagedPackage(ctx context.Context, fpkPath string) error {

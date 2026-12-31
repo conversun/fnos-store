@@ -59,6 +59,8 @@ type appsJSONEntry struct {
 	Category        string   `json:"category"`
 	Platforms       []string `json:"platforms"`
 	PostInstallNote string   `json:"post_install_note,omitempty"`
+
+	InstallWizard json.RawMessage `json:"install_wizard,omitempty"`
 }
 
 func NewFNOSAppsSource(cachePath, localPath string, cfgMgr *config.Manager) *FNOSAppsSource {
@@ -159,6 +161,7 @@ func (s *FNOSAppsSource) decodeApps(raw []byte, prefix string) (appsCatalog, err
 			Category:        item.Category,
 			Source:          s.Name(),
 			PostInstallNote: item.PostInstallNote,
+			InstallWizard:   item.InstallWizard,
 		}
 
 		if item.IconURL != "" {

@@ -75,7 +75,7 @@ func pullImage(ctx context.Context, engine *dockerEngine, stream *sseStream, ima
 				Message: fmt.Sprintf("镜像源拉取失败，正在尝试备用镜像源 (%d/%d)...", i+1, len(candidates)),
 			})
 		}
-		err := engine.pull(ctx, ref, pullReporter(stream, message))
+		err := engine.pull(ctx, ref, pullReporter(stream, message, config.DockerSourceLabel(ref, canonical, cfg)))
 		if err == nil {
 			return nameImage(ctx, engine, ref, canonical)
 		}
@@ -106,7 +106,7 @@ func nameImage(ctx context.Context, engine *dockerEngine, pulled, canonical stri
 	return nil
 }
 
-func pullReporter(stream *sseStream, message string) func(int, int64) {
+func pullReporter(stream *sseStream, message, mirror string) func(int, int64) {
 	start := time.Now()
 	var lastSend time.Time
 	return func(percent int, downloaded int64) {
@@ -120,7 +120,7 @@ func pullReporter(stream *sseStream, message string) func(int, int64) {
 			speed = int64(float64(downloaded) / elapsed)
 		}
 		_ = stream.sendProgress(progressPayload{
-			Step: "pulling", Progress: percent, Message: message, Speed: speed, Downloaded: downloaded,
+			Step: "pulling", Progress: percent, Message: message, Speed: speed, Downloaded: downloaded, Mirror: mirror,
 		})
 	}
 }

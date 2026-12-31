@@ -105,6 +105,39 @@ func GitHubDownloadURLs(cfg Config, url string) []string {
 	return urls
 }
 
+// GitHubSourceLabel names the mirror a download URL goes through.
+func GitHubSourceLabel(url string, cfg Config) string {
+	direct := ""
+	for _, m := range gitHubMirrors {
+		prefix := m.URL
+		if m.Key == "custom" {
+			prefix = normalizeGitHubMirror(cfg.CustomGitHubMirror)
+		}
+		if m.Key == "direct" {
+			direct = m.Label
+		} else if prefix != "" && strings.HasPrefix(url, prefix) {
+			return m.Label
+		}
+	}
+	return direct
+}
+
+// DockerSourceLabel names the registry mirror that serves ref for canonical.
+func DockerSourceLabel(ref, canonical string, cfg Config) string {
+	direct := ""
+	for _, m := range dockerMirrors {
+		if m.Key == "custom" {
+			m = CustomDockerMirror(cfg)
+		}
+		if m.Key == "direct" {
+			direct = m.Label
+		} else if ref != canonical && m.Ref(canonical) == ref {
+			return m.Label
+		}
+	}
+	return direct
+}
+
 // normalizeGitHubMirror accepts the address with or without scheme and
 // trailing slash; the file URL is appended to the result.
 func normalizeGitHubMirror(address string) string {

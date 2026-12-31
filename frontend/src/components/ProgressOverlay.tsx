@@ -1,4 +1,5 @@
 import { LocalizedDialogContent as DialogContent } from './LocalizedDialogContent';
+import { focusDialog } from '@/lib/dialogFocus';
 import { t, useLocale, localizeMessage } from '@/lib/i18n';
 import React from 'react';
 import {
@@ -6,7 +7,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { Progress } from "@/components/ui/progress"
+import { Progress } from './TransferProgress';
 import { Button } from "@/components/ui/button"
 import { formatSpeed, formatProgress } from "@/lib/utils"
 
@@ -15,18 +16,19 @@ interface ProgressOverlayProps {
   message: string;
   progress: number;
   speed?: number;
+  mirror?: string;
   downloaded?: number;
   total?: number;
   onCancel?: () => void;
   onDismiss?: () => void;
 }
 
-const ProgressOverlay: React.FC<ProgressOverlayProps> = ({ visible, message, progress, speed, downloaded, total, onCancel, onDismiss }) => {
+const ProgressOverlay: React.FC<ProgressOverlayProps> = ({ visible, message, progress, speed, mirror, downloaded, total, onCancel, onDismiss }) => {
   useLocale();
   return (
     <Dialog open={visible} onOpenChange={() => {}}>
-      <DialogContent 
-        className="sm:max-w-sm [&>button]:hidden" 
+      <DialogContent tabIndex={-1} onOpenAutoFocus={focusDialog}
+        className="outline-none sm:max-w-sm [&>button]:hidden"
         onInteractOutside={(e) => e.preventDefault()}
         onEscapeKeyDown={(e) => e.preventDefault()}
       >
@@ -39,7 +41,8 @@ const ProgressOverlay: React.FC<ProgressOverlayProps> = ({ visible, message, pro
             <span>{localizeMessage(message)}</span>
             <span>{Math.round(progress)}%</span>
           </div>
-          <Progress value={progress} className="w-full" />
+          <Progress value={progress} aria-label={localizeMessage(message)} className="w-full" />
+          {mirror && <span className="truncate text-xs text-muted-foreground">{localizeMessage(mirror)}</span>}
           {speed != null && speed > 0 && (
             <div className="flex justify-between text-xs text-muted-foreground">
               <span>{formatSpeed(speed)}</span>
