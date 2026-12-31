@@ -74,7 +74,7 @@
 }
 
 :root {
-  --canvas: 218 44% 96%;
+  --canvas: 218 42% 95%;
   --background: 0 0% 100%;
   --foreground: 226 51% 11%;
   --card: var(--background);
@@ -97,8 +97,7 @@
   --border: 219 28% 85%;
   --input: 220 14% 47%;
   --ring: var(--primary);
-  --panel-shadow: 0 1px 2px #0f225610, 0 5px 14px -8px #15295f22;
-  --panel-hover: 0 10px 25px -12px #18326540;
+  --panel-hover: 0 9px 24px -10px #20355d30;
   --scrim: rgb(10 20 43 / 48%);
   --chart-1: 12 76% 61%;
   --chart-2: 173 58% 39%;
@@ -110,17 +109,17 @@
 
 .dark {
   --canvas: 224 34% 8%;
-  --background: 222 29% 14%;
+  --background: 222 28% 16%;
   --foreground: 216 65% 98%;
   --card: var(--background);
   --card-foreground: var(--foreground);
-  --popover: 222 29% 16%;
+  --popover: 222 29% 19%;
   --popover-foreground: var(--foreground);
   --primary: 216 100% 75%;
   --primary-foreground: 225 80% 12%;
   --secondary: 221 27% 23%;
   --secondary-foreground: var(--foreground);
-  --muted: 222 30% 19%;
+  --muted: 222 27% 21%;
   --muted-foreground: 218 37% 83%;
   --accent: 220 36% 24%;
   --accent-foreground: 214 98% 91%;
@@ -132,8 +131,7 @@
   --border: 220 23% 30%;
   --input: 218 24% 61%;
   --ring: var(--primary);
-  --panel-shadow: 0 2px 5px #0003;
-  --panel-hover: 0 10px 22px -8px #0006;
+  --panel-hover: 0 10px 24px -8px #0007;
   --scrim: rgb(2 6 18 / 72%);
   --chart-1: 220 70% 50%;
   --chart-2: 160 60% 45%;
@@ -173,41 +171,43 @@
 .store-nav {
   --foreground: 217 80% 97%;
   --muted-foreground: 217 39% 79%;
-  --border: 218 28% 30%;
   --accent: 222 38% 24%;
   --accent-foreground: 0 0% 100%;
   --ring: 198 95% 76%;
   --color-muted-foreground: hsl(var(--muted-foreground));
-  --color-border: hsl(var(--border));
   --color-accent: hsl(var(--accent));
   --color-accent-foreground: hsl(var(--accent-foreground));
   color: hsl(var(--foreground));
   background: radial-gradient(ellipse 120% 45% at 0 0, #25447a88, transparent), #101c36;
 }
 .dark .store-nav {
-  background: radial-gradient(ellipse 120% 45% at 0 0, #20387175, transparent), #091125;
+  background: radial-gradient(ellipse 120% 45% at 0 0, #20387175, transparent), #0f1930;
 }
 .store-nav button[aria-pressed="true"] {
   background: #3066ee;
   color: #fff;
-  box-shadow: inset 0 0 0 1px #88b7ff, 0 3px 12px #0002;
 }
 .store-nav button[aria-pressed="true"]:hover { background: #295de0; }
-.store-nav button:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
 .store-card {
-  box-shadow: var(--panel-shadow);
-  transition: box-shadow 160ms ease, border-color 160ms ease;
+  transition: box-shadow 160ms ease;
 }
 @media (hover: hover) {
-  .store-card:hover { box-shadow: var(--panel-hover); border-color: var(--color-input); }
+  .store-card:hover { box-shadow: var(--panel-hover); }
 }
 .store-action {
-  box-shadow: inset 0 1px 0 #ffffff30, 0 2px 4px #15368821;
+  box-shadow: none;
   transition: background-color 140ms ease, transform 120ms ease;
 }
-.store-action:focus-visible, [role="dialog"] button:focus-visible, [role="alertdialog"] button:focus-visible {
-  outline: 2px solid var(--color-ring);
+/* One keyboard cue across filled controls, including Radix select triggers. */
+:is(header, .store-nav, [role="dialog"], [role="alertdialog"]) :is(button, a, input:not([type="radio"]), summary):focus-visible,
+.store-action:focus-visible {
+  outline: 2px solid hsl(var(--ring));
   outline-offset: 2px;
+  box-shadow: none;
+}
+[role="dialog"] :is([role="tabpanel"] button, summary):focus-visible,
+[role="alertdialog"] summary:focus-visible {
+  outline-offset: -2px;
 }
 @media (prefers-reduced-motion: no-preference) {
   .store-action:not(:disabled):active { transform: scale(.97); }
@@ -241,8 +241,53 @@
   backdrop-filter: blur(5px);
 }
 :is([role="dialog"], [role="alertdialog"]):not(.store-nav) {
+  border: 0;
   border-radius: 1.25rem;
   box-shadow: 0 22px 70px -16px #050f3059;
   width: min(calc(100% - 2rem), 32rem);
 }
+[role="dialog"] :is(input:not([type="radio"]), [role="combobox"]) {
+  border: 0;
+  border-radius: .75rem;
+  min-height: 2.625rem;
+  background-color: var(--color-muted);
+  box-shadow: none;
+}
+[role="dialog"] :is(input:not([type="radio"]), [role="combobox"]):hover {
+  background-color: var(--color-secondary);
+}
+[role="listbox"] {
+  border: 0;
+  border-radius: .75rem;
+  box-shadow: 0 6px 32px rgb(5 15 48 / 20%);
+}
 [role="combobox"] > svg:last-child { opacity: 1; color: var(--color-muted-foreground); }
+
+/* High contrast modes drop backgrounds and shadows, which separate everything
+   here, so outlines come back there and only there. */
+@media (forced-colors: active) {
+  .store-card,
+  .store-action,
+  header :is(input, button),
+  :is([role="dialog"], [role="alertdialog"]):not(.store-nav),
+  :is([role="dialog"], [role="alertdialog"]) :is(input:not([type="radio"]), button),
+  [role="listbox"],
+  label:has(> input[type="radio"]) {
+    border: 1px solid CanvasText;
+  }
+  /* Icons drawn in black need their light backing. */
+  .store-card img { forced-color-adjust: none; }
+  :is([aria-selected="true"], [aria-pressed="true"]),
+  label:has(> input[type="radio"]:checked) {
+    forced-color-adjust: none;
+    color: HighlightText !important;
+    background: Highlight !important;
+  }
+  :is([aria-selected="true"], [aria-pressed="true"]) * { color: inherit !important; }
+  :is(button, a, input, summary, [tabindex="0"]):focus-visible,
+  label:has(> input[type="radio"]:focus-visible),
+  .store-card:has(h3 button:focus-visible) {
+    outline: 3px solid CanvasText !important;
+    outline-offset: 2px;
+  }
+}

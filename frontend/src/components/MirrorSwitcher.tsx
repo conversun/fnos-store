@@ -191,7 +191,7 @@ export default function MirrorSwitcher({ idle, settingsVisible, onSettings, onSa
 
   return (
     <>
-      <div className="flex h-10 shrink-0 items-center divide-x rounded-xl border border-input bg-card shadow-xs">
+      <div className="flex h-11 shrink-0 items-center gap-1">
         {kinds.map(target => {
           const key = settings?.[fields[target]];
           const route = name(settings, target, key);
@@ -202,7 +202,7 @@ export default function MirrorSwitcher({ idle, settingsVisible, onSettings, onSa
           const label = `${labels[target]} · ${route} · ${text}`;
           return (
             <button type="button" key={target} aria-haspopup="dialog" aria-label={label} title={label}
-              className="flex h-full items-center gap-1 px-2 first:rounded-l-xl last:rounded-r-xl hover:bg-accent focus-visible:z-10 xl:gap-1.5 xl:px-3"
+              className="flex h-full items-center gap-1 px-2 rounded-xl hover:bg-card focus-visible:z-10 xl:gap-1.5 xl:px-3"
               onClick={event => {
                 trigger.current = event.currentTarget;
                 setKind(target);
@@ -231,13 +231,13 @@ export default function MirrorSwitcher({ idle, settingsVisible, onSettings, onSa
           {loadFailed ? (
             <div role="alert" className="flex items-center justify-between gap-2 text-sm text-destructive">
               {t('加载设置失败')}
-              <Button variant="outline" onClick={refreshSettings}>{t('重试')}</Button>
+              <Button variant="secondary" className="rounded-xl shadow-none" onClick={refreshSettings}>{t('重试')}</Button>
             </div>
           ) : !settings ? <Loader2 className="animate-spin" /> : (
             <Tabs value={kind} onValueChange={value => setKind(value as MirrorKind)} className="flex min-h-0 flex-col gap-3">
-              <TabsList aria-label={t('加速线路')} className="h-11 shrink-0 bg-secondary">
+              <TabsList aria-label={t('加速线路')} className="h-11 shrink-0 rounded-xl bg-secondary">
                 {kinds.map(target => (
-                  <TabsTrigger key={target} value={target} disabled={saving} className="h-full flex-1 data-[state=active]:bg-foreground data-[state=active]:text-background">
+                  <TabsTrigger key={target} value={target} disabled={saving} className="h-full flex-1 rounded-lg data-[state=active]:shadow-none data-[state=active]:bg-foreground data-[state=active]:text-background">
                     {labels[target]}
                   </TabsTrigger>
                 ))}
@@ -250,7 +250,7 @@ export default function MirrorSwitcher({ idle, settingsVisible, onSettings, onSa
                     return (
                       <button type="button" key={option.key} aria-pressed={selected} disabled={saving}
                         className={cn('flex min-h-11 w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-muted',
-                          selected && 'bg-accent font-semibold text-primary ring-1 ring-inset ring-primary')}
+                          selected && 'bg-accent font-semibold text-primary hover:bg-accent')}
                         onClick={() => void choose(target, option.key)}>
                         <span className="min-w-0 flex-1 break-words">
                           {name(settings, target, option.key)}
@@ -274,11 +274,11 @@ export default function MirrorSwitcher({ idle, settingsVisible, onSettings, onSa
           {(saveFailed || (current && !expired && !current.results && !testing)) && (
             <p role="alert" className="text-sm text-destructive">{saveFailed ? t('保存设置失败') : t('检测失败，请重试')}</p>
           )}
-          <div className="flex items-center justify-between gap-2 border-t pt-4">
+          <div className="flex items-center justify-between gap-2 pt-1">
             <Button variant="ghost" disabled={saving} onClick={() => { trigger.current = null; setKind(undefined); onSettings(); }}>
               <Settings2 />{t('更多设置')}
             </Button>
-            <Button variant="outline" disabled={testing || saving || !settings || loadFailed} onClick={test}>
+            <Button variant="secondary" className="h-10 rounded-xl shadow-none" disabled={testing || saving || !settings || loadFailed} onClick={test}>
               <RefreshCw className={cn(testing && 'animate-spin')} />{testing ? t('检测中') : t('测速')}
             </Button>
           </div>

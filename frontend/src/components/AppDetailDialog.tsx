@@ -1,5 +1,4 @@
 import { AppIcon } from './AppIcon';
-import { focusDialog } from '@/lib/dialogFocus';
 import { InstallationType } from './InstallationType';
 import { ManualDownloadButton } from './ManualDownloadButton';
 import { LocalizedDialogContent as DialogContent } from './LocalizedDialogContent';
@@ -15,7 +14,6 @@ import {
 } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Separator } from "@/components/ui/separator";
 import {
   Package,
   Globe,
@@ -98,9 +96,7 @@ const AppDetailDialog: React.FC<AppDetailDialogProps> = ({ app, open, onOpenChan
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        tabIndex={-1}
-        onOpenAutoFocus={focusDialog}
-        className="flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] flex-col rounded-2xl p-5 outline-none sm:max-w-md sm:rounded-2xl sm:p-6"
+        className="flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] flex-col rounded-2xl p-5 sm:max-w-md sm:rounded-2xl sm:p-6"
         onCloseAutoFocus={event => {
           event.preventDefault();
           if (!document.querySelector('[aria-modal="true"], [role="dialog"], [role="alertdialog"]')) {
@@ -141,12 +137,9 @@ const AppDetailDialog: React.FC<AppDetailDialogProps> = ({ app, open, onOpenChan
 
         <div className="min-h-0 overflow-y-auto [overflow-wrap:anywhere]">
           {app.description && (
-            <>
-              <DialogDescription className="mb-4 text-[15px] leading-relaxed text-foreground">
-                {app.description}
-              </DialogDescription>
-              <Separator />
-            </>
+            <DialogDescription className="mb-4 text-[15px] leading-relaxed text-foreground">
+              {app.description}
+            </DialogDescription>
           )}
 
           {(app.app_type === 'native' || app.app_type === 'docker') && (
@@ -260,8 +253,7 @@ const AppDetailDialog: React.FC<AppDetailDialogProps> = ({ app, open, onOpenChan
             </Button>
           )}
         </div>
-        <Separator className="has-[+div:empty]:hidden" />
-        <div className="flex flex-wrap items-center justify-end gap-2 empty:hidden">
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-1 empty:hidden">
           {hasPackageDownload(app) && <ManualDownloadButton appname={app.appname} prominent={canUpdate && !upgradeAllowed} className="mr-auto h-10" />}
           {operation ? (
             <Button size="sm" disabled className="rounded-xl px-3 text-[13px]">

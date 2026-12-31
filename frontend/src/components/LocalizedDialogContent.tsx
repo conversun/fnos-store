@@ -1,4 +1,5 @@
 import type { ComponentProps } from 'react';
+import { focusDialog } from '@/lib/dialogFocus';
 import { X } from 'lucide-react';
 import { DialogClose, DialogContent } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -8,7 +9,8 @@ import { t, useLocale } from '@/lib/i18n';
 export function LocalizedDialogContent({ children, className, ...props }: ComponentProps<typeof DialogContent>) {
   useLocale();
   return (
-    <DialogContent className={cn('[&>button:last-child]:hidden', className)} {...props}>
+    <DialogContent tabIndex={-1} onOpenAutoFocus={focusDialog}
+      className={cn('outline-none [&>button:last-child]:hidden', className)} {...props}>
       {children}
       <DialogClose asChild>
         <Button

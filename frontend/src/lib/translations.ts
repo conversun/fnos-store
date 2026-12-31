@@ -230,6 +230,8 @@ export const english = {
   '至少 {count} 位': 'At least {count} characters',
   '最多 {count} 位': 'At most {count} characters',
   '格式不正确': 'Invalid format',
+  '请输入': 'Required',
+  '选填': 'Optional',
   '应用操作失败': 'App operation failed',
   '收集了以下诊断信息，请协助我们改进。': 'Review the diagnostic information below before reporting the problem.',
   '获取诊断信息失败': 'Failed to load diagnostics',

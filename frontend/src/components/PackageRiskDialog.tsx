@@ -70,12 +70,12 @@ export default function PackageRiskDialog({ risk, appDisplayName, operation, onD
             </dl>
           </details>
         </div>
-        <AlertDialogFooter className="grid grid-cols-[auto_1fr] items-center gap-2 border-t pt-3 sm:flex sm:flex-row sm:space-x-0">
+        <AlertDialogFooter className="grid grid-cols-[auto_1fr] items-center gap-2 pt-1 sm:flex sm:flex-row sm:space-x-0">
           <ManualDownloadButton appname={risk.appname} className="col-span-2 mr-auto px-1" onDownload={() => onDecision(false)} />
-          <AlertDialogCancel className="mt-0 h-10 rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background">
+          <AlertDialogCancel className="mt-0 h-10 rounded-xl border-0 bg-secondary text-secondary-foreground shadow-none">
             {t('取消')}
           </AlertDialogCancel>
-          <Button type="button" className="h-auto min-h-10 rounded-xl bg-warning font-semibold whitespace-normal text-white hover:bg-warning/90 dark:text-background" onClick={() => onDecision(true)}>
+          <Button type="button" className="h-auto min-h-10 rounded-xl bg-warning font-semibold whitespace-normal text-white shadow-none hover:bg-warning/90 dark:text-background" onClick={() => onDecision(true)}>
             {operation === 'install' ? t('我了解风险，继续安装') : t('我了解风险，继续更新')}
           </Button>
         </AlertDialogFooter>

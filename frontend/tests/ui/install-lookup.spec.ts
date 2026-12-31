@@ -124,3 +124,21 @@ test('malformed catalog forms do not take the page down', async ({ page }) => {
   await install(page);
   await expect(page.getByRole('dialog').locator('b')).toHaveText('说明');
 });
+
+test('empty form fields say they take input', async ({ page }) => {
+  await open(page);
+  const items = [
+    { type: 'text', field: 'a', label: 'A', rules: [{ required: true }] },
+    { type: 'text', field: 'b', label: 'B' },
+    { type: 'text', field: 'c', label: 'C', placeholder: '例如 8080' },
+  ];
+  await page.route('**/api/apps/demo/wizard', route => route.fulfill({ json: { appname: 'demo', has_wizard: true, content: [{ items }] } }));
+  await page.emulateMedia({ forcedColors: 'active' });
+  await page.goto('/');
+  await install(page);
+  const dialog = page.getByRole('dialog');
+  for (const [label, text] of [['A', '请输入'], ['B', '选填'], ['C', '例如 8080']]) {
+    await expect(dialog.getByLabel(label, { exact: true })).toHaveAttribute('placeholder', text);
+    await expect(dialog.getByLabel(label, { exact: true })).toHaveCSS('border-top-width', '1px');
+  }
+});

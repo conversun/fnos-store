@@ -10,6 +10,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { fetchDiagnostic } from '@/api/client';
 import type { DiagnosticResponse } from '@/api/client';
@@ -89,29 +90,29 @@ export function ReportFailureDialog({ open, onClose, app, step, errorMessage }: 
 
   return (
     <Dialog open={open} onOpenChange={(isOpen) => !isOpen && onClose()}>
-      <DialogContent className="sm:max-w-xl max-h-[calc(100dvh-2rem)] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>{t('应用操作失败')}</DialogTitle>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto p-5 [overflow-wrap:anywhere] sm:max-w-xl sm:p-6">
+        <DialogHeader className="pr-6 text-left">
+          <DialogTitle className="text-xl font-bold tracking-tight">{t('应用操作失败')}</DialogTitle>
           <DialogDescription>
             {t('收集了以下诊断信息，请协助我们改进。')}
           </DialogDescription>
         </DialogHeader>
 
-        <div className="py-4">
+        <div className="min-w-0 py-1">
           {loading ? (
             <div className="flex justify-center items-center py-8">
-              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+              <Loader2 className="size-8 animate-spin text-primary" />
             </div>
           ) : fetchError ? (
             <div className="space-y-4">
               <p className="text-sm text-destructive">{t('获取诊断信息失败')}: {localizeMessage(fetchError)}</p>
-              <div className="bg-muted p-4 rounded-md">
+              <div className="bg-muted p-4 rounded-xl">
                 <p className="text-sm font-mono break-all">{errorMessage}</p>
               </div>
             </div>
           ) : data?.report ? (
             <div className="space-y-4 text-sm">
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-3">
                 <div>
                   <span className="text-muted-foreground">{t('应用:')}{' '}</span>
                   <span className="font-medium">{data.report.display_name} {data.report.version ? `v${data.report.version}` : ''}</span>
@@ -137,7 +138,7 @@ export function ReportFailureDialog({ open, onClose, app, step, errorMessage }: 
                     <span className="text-xs text-muted-foreground italic">{t('日志已截断')}</span>
                   )}
                 </div>
-                <pre className="bg-muted p-4 rounded-md overflow-auto max-h-[200px] text-xs font-mono whitespace-pre-wrap">
+                <pre className="bg-muted p-4 rounded-xl overflow-auto max-h-[200px] text-xs font-mono whitespace-pre-wrap">
                   {data.report.log_tail || t('暂无相关日志')}
                 </pre>
               </div>
@@ -145,14 +146,14 @@ export function ReportFailureDialog({ open, onClose, app, step, errorMessage }: 
           ) : null}
         </div>
 
-        <DialogFooter className="gap-2">
-          <Button variant="outline" onClick={onClose}>
+        <DialogFooter className="flex-wrap gap-2 pt-1 sm:space-x-0">
+          <Button variant="ghost" className="h-10 rounded-xl" onClick={onClose}>
             {t('关闭')}
           </Button>
-          <Button variant="secondary" onClick={handleCopy}>
+          <Button variant="secondary" className="h-10 rounded-xl shadow-none" onClick={handleCopy}>
             {data?.report ? t('复制诊断信息') : t('复制错误信息')}
           </Button>
-          <Button onClick={handleReport}>
+          <Button className="store-action h-10 rounded-xl" onClick={handleReport}>
             {t('打开 GitHub 上报')}
           </Button>
         </DialogFooter>

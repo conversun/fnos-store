@@ -56,10 +56,7 @@ const AppCard: React.FC<AppCardProps> = ({ app, operation, onInstall, onUpdate, 
   };
 
   return (
-    <Card className={cn(
-      'store-card relative flex min-w-0 flex-col gap-3 overflow-hidden rounded-[20px] p-4 sm:p-[18px]',
-      operation && 'border-primary',
-    )}>
+    <Card className="store-card relative flex min-w-0 flex-col gap-3 overflow-hidden rounded-[20px] border-0 p-4 shadow-none sm:p-5">
       <div className="flex items-center gap-3">
         <AppIcon app={app} />
         <div className="min-w-0 flex-1">

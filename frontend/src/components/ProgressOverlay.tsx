@@ -1,5 +1,4 @@
 import { LocalizedDialogContent as DialogContent } from './LocalizedDialogContent';
-import { focusDialog } from '@/lib/dialogFocus';
 import { t, useLocale, localizeMessage } from '@/lib/i18n';
 import React from 'react';
 import {
@@ -27,8 +26,8 @@ const ProgressOverlay: React.FC<ProgressOverlayProps> = ({ visible, message, pro
   useLocale();
   return (
     <Dialog open={visible} onOpenChange={() => {}}>
-      <DialogContent tabIndex={-1} onOpenAutoFocus={focusDialog}
-        className="outline-none sm:max-w-sm [&>button]:hidden"
+      <DialogContent
+        className="sm:max-w-sm [&>button]:hidden"
         onInteractOutside={(e) => e.preventDefault()}
         onEscapeKeyDown={(e) => e.preventDefault()}
       >

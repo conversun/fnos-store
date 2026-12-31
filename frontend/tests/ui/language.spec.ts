@@ -148,3 +148,31 @@ test('every setting stays reachable on a short screen', async ({ page }) => {
   await expect(interval).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole('button', { name: '保存' })).toBeInViewport({ ratio: 1 });
 });
+
+test('focus returning to the theme choice scrolls it into view', async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.goto('/');
+  await openSettings(page);
+  await page.locator('#docker-enabled').focus();
+  await page.getByRole('radio', { name: '自动' }).focus();
+  await expect(page.getByText('自动', { exact: true })).toBeInViewport({ ratio: 1 });
+});
+
+test('high contrast mode shows the chosen theme and the focus', async ({ page }) => {
+  await page.emulateMedia({ forcedColors: 'active' });
+  await page.goto('/');
+  await openSettings(page);
+  const option = (name: string) => page.locator('label').filter({ hasText: new RegExp(`^${name}$`) });
+  const background = (name: string) => page.evaluate<string>(`getComputedStyle([...document.querySelectorAll('label')].find(l => l.textContent === '${name}')).backgroundColor`);
+  await option('深色').click();
+  expect(await background('深色')).not.toBe(await background('自动'));
+  await page.getByRole('radio', { name: '深色' }).press('ArrowLeft');
+  await expect(option('浅色')).toHaveCSS('outline-style', 'solid');
+  expect(await background('浅色')).not.toBe(await background('深色'));
+});
+
+test('the store opens when the browser blocks site storage', async ({ page }) => {
+  await page.addInitScript({ content: `Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('denied', 'SecurityError'); } });` });
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Native app' })).toBeVisible();
+});

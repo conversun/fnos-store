@@ -244,19 +244,78 @@ async function contrast(page: Page, selectors: Record<string, string>) {
       if (!el || !el.getClientRects().length) throw Error('Missing contrast target ' + selector);
       const layers = [];
       for (let node = el; node; node = node.parentElement) layers.unshift(getComputedStyle(node).backgroundColor);
-      const style = getComputedStyle(el);
+      const style = getComputedStyle(el, key.endsWith('Placeholder') ? '::placeholder' : null);
+      const focus = key.endsWith('Focus');
+      if (focus) {
+        if (!el.matches(':focus-visible') || style.outlineStyle === 'none' || parseFloat(style.outlineWidth) < 2)
+          throw Error('Missing keyboard focus indicator on ' + selector);
+        // The outline is drawn outside the control, on its parent's surface.
+        if (parseFloat(style.outlineOffset) >= 0) layers.pop();
+      }
       const bg = layers.reduce((_, color) => paint(color), paint('white'));
-      const fg = paint(key.endsWith('Border') ? style.borderTopColor : style.color);
+      const fg = paint(key === 'blackMarkIcon' ? 'black' : focus ? style.outlineColor : style.color);
       return [key, (Math.max(bg, fg) + .05) / (Math.min(bg, fg) + .05)];
     }));
   })()`);
   for (const [key, value] of Object.entries(rows)) {
-    expect(value, key).toBeGreaterThanOrEqual(/(Border|Icon)$/.test(key) ? 3 : 4.5);
+    expect(value, key).toBeGreaterThanOrEqual(/(Focus|Icon)$/.test(key) ? 3 : 4.5);
   }
   return rows;
 }
 
 for (const theme of ['light', 'dark'] as const) {
+  test(`uninstall and report dialogs keep actions separate from initial focus in ${theme}`, async ({ page, isMobile }) => {
+    if (isMobile) await page.setViewportSize({ width: 360, height: 780 });
+    await page.emulateMedia({ colorScheme: theme });
+    const icon = 'data:image/svg+xml,' + encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/></svg>',
+    );
+    await fixture(page, false, '', apps.map(app => ({ ...app, icon_url: icon })));
+    const img = page.locator('.store-card img').first();
+    await expect(img).toBeVisible();
+    // A black mark on a transparent image needs a light backing in either theme.
+    const samples = await contrast(page, { blackMarkIcon: '.store-card img' });
+    await page.getByRole('button', { name: '卸载 Notes' }).click();
+    const alert = page.getByRole('alertdialog');
+    await expect(alert).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(alert).toBeVisible();
+    await expect(alert).toHaveCSS('border-top-width', '0px');
+    await page.mouse.move(0, 0);
+    Object.assign(samples, await contrast(page, {
+      uninstallDescription: '[role=alertdialog] p', uninstall: '[role=alertdialog] button.bg-destructive',
+    }));
+    await screenshot(page, `${theme}-uninstall`);
+    await page.keyboard.press('Escape');
+    await expect(alert).toHaveCount(0);
+    await page.route('**/api/apps/reader/wizard', route => route.fulfill({
+      json: { appname: 'reader', has_wizard: false },
+    }));
+    await page.route('**/api/apps/reader/install', route => route.fulfill({
+      contentType: 'text/event-stream', body: 'data: {"step":"error","message":"下载失败"}\n\n',
+    }));
+    await page.route('**/api/apps/reader/diagnostic?*', route => route.fulfill({
+      json: { report: { display_name: 'Reader', version: '2.1.0', arch: 'arm64', failed_step: 'downloading',
+        error_message: '下载失败', log_tail: 'GET https://example.org/reader.fpk\n503 Service Unavailable' } },
+    }));
+    await page.getByRole('button', { name: '安装', exact: true }).first().click();
+    await page.getByRole('button', { name: '上报', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.locator('pre')).toContainText('503 Service Unavailable');
+    await expect(dialog).toBeFocused();
+    await expect(dialog).toHaveCSS('border-top-width', '0px');
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    Object.assign(samples, await contrast(page, {
+      reportError: '[role=dialog] .text-destructive', reportLog: '[role=dialog] pre',
+      reportHelp: '[role=dialog] p', reportSubmit: '[role=dialog] .store-action',
+    }));
+    await screenshot(page, `${theme}-report`);
+    if (process.env.UI_TEST_EVIDENCE) {
+      await writeFile(join(process.env.UI_TEST_EVIDENCE, `${test.info().project.name}-${theme}-actions.json`),
+        JSON.stringify(samples, null, 2));
+    }
+  });
+
   test(`wizard shows the transfer before reading installation settings in ${theme}`, async ({ page, isMobile }) => {
     if (isMobile) await page.setViewportSize({ width: 360, height: 780 });
     await page.emulateMedia({ colorScheme: theme });
@@ -308,19 +367,38 @@ for (const theme of ['light', 'dark'] as const) {
     const samples = await contrast(page, {
       heading: 'header h1', title: '.store-card h3 button', description: '.store-card p',
       version: '.store-card h3 + div span', primary: '.store-action', activeTab: 'header [aria-selected=true]',
-      secondaryTab: 'header [aria-selected=false]', searchBorder: 'header input', sortBorder: 'header [role=combobox]',
+      secondaryTab: 'header [aria-selected=false]', searchPlaceholder: 'header input', sort: 'header [role=combobox]',
+      sortIcon: 'header [role=combobox] svg:first-child', chevronIcon: 'header [role=combobox] svg:last-child',
       searchIcon: 'header .lucide-search', mirrorIcon: 'header button[aria-label^="GitHub"] svg:last-of-type',
       running: '.store-card span.text-success', docker: '.store-card div.text-primary', source: '.store-card .text-source',
       ...isMobile ? {} : { category: 'aside nav [aria-pressed=true]' },
     });
+    for (const selector of ['header input', 'header [role=combobox]', '.store-card']) {
+      await expect(page.locator(selector).first()).toHaveCSS('border-top-width', '0px');
+    }
+    await page.keyboard.press('/');
+    Object.assign(samples, await contrast(page, { searchFocus: 'header input' }));
+    await page.keyboard.press('Tab');
+    Object.assign(samples, await contrast(page, { sortFocus: 'header [role=combobox]' }));
     await gh.click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByText(/98 ms/)).toBeVisible();
+    await expect(dialog).toBeFocused();
+    Object.assign(samples, await contrast(page, {
+      selectedMirror: '[role=dialog] [aria-pressed=true] span',
+      mirrorStatus: '[role=dialog] [aria-pressed=true] span:nth-child(2)',
+    }));
     await capture('mirrors');
     await dialog.getByRole('tab', { name: 'Docker' }).click();
     await expect(dialog.getByText('不可用')).toBeVisible();
     await dialog.getByRole('button', { name: '更多设置' }).click();
     await expect(page.locator('#check-interval')).toBeVisible();
+    await expect(dialog).toBeFocused();
+    Object.assign(samples, await contrast(page, {
+      language: '#store-language', settingsHelp: '#store-language-help',
+      tokenPlaceholder: '#access-token', interval: '#check-interval',
+    }));
+    await capture('settings');
     await page.keyboard.press('Escape');
     await page.getByRole('tab', { name: '发现' }).click();
     await capture('discover');
@@ -358,7 +436,7 @@ for (const theme of ['light', 'dark'] as const) {
     await capture('unsigned');
     Object.assign(samples, await contrast(page, {
       risk: '[role=alertdialog] p', help: '[role=alertdialog] p + p', disclosure: 'summary',
-      cancelBorder: '[role=alertdialog] button.border', consent: '[role=alertdialog] button.bg-warning',
+      cancel: '[role=alertdialog] button.bg-secondary', consent: '[role=alertdialog] button.bg-warning',
       shieldIcon: '[role=alertdialog] .lucide-shield-alert',
     }));
     await page.keyboard.press('Tab');
@@ -374,13 +452,15 @@ for (const theme of ['light', 'dark'] as const) {
     await page.keyboard.press('Enter');
     await expect(dialog).toBeVisible();
     await capture('install');
-    Object.assign(samples, await contrast(page, { wizardBorder: '[role=dialog] input' }));
+    await page.keyboard.press('Tab');
+    await expect(dialog.getByLabel('Token')).toBeFocused();
+    Object.assign(samples, await contrast(page, {
+      wizardLabel: '[role=dialog] label', wizardText: '[role=dialog] input', wizardFocus: '[role=dialog] input',
+    }));
     if (process.env.UI_TEST_EVIDENCE) {
       const file = join(process.env.UI_TEST_EVIDENCE, `${test.info().project.name}-${theme}-contrast.json`);
       await writeFile(file, JSON.stringify(samples, null, 2));
     }
-    await page.keyboard.press('Tab');
-    await expect(dialog.getByLabel('Token')).toBeFocused();
     await page.keyboard.press('Escape');
     expect(counts.checks).toBe(1);
   });

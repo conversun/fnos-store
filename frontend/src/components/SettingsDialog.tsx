@@ -21,7 +21,6 @@ import {
 } from "@/components/ui/select"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Separator } from "@/components/ui/separator"
 import { Badge } from "@/components/ui/badge"
 import { Switch } from "@/components/ui/switch"
 import { Loader2, RefreshCw, Zap } from 'lucide-react'
@@ -228,9 +227,9 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({
 
   return (
     <Dialog open={visible} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-md max-h-[calc(100dvh-2rem)] flex flex-col">
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col p-5 sm:max-w-md sm:p-6">
         <DialogHeader className="shrink-0">
-          <DialogTitle>{t('设置')}</DialogTitle>
+          <DialogTitle className="text-left text-xl font-bold tracking-tight">{t('设置')}</DialogTitle>
         </DialogHeader>
         <div className="-mx-1 min-h-0 flex-1 space-y-6 overflow-y-auto px-1 py-2">
           <ThemeSetting />
@@ -241,7 +240,7 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({
             </div>
           ) : (<>
             <fieldset className="flex flex-col gap-2">
-              <legend className="text-sm font-medium">{t('访问保护')}</legend>
+              <legend className="mb-2 text-sm font-semibold">{t('访问保护')}</legend>
               <p className="text-xs text-muted-foreground">
                 {accessProtection ? t('已启用。留空保留当前令牌；填写新令牌可重置。') : t('尚未启用。设置令牌后，所有访问均需登录。')}
                 {' '}{t('用户名为 fnos，密码为访问令牌。远程访问请使用 HTTPS。')}
@@ -252,7 +251,7 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({
                 placeholder={t('至少 16 个字符')}
                 onChange={(event) => setAccessToken(event.target.value || undefined)} />
               {accessProtection && (
-                <Button variant="outline" type="button" className="h-auto min-h-9 whitespace-normal" onClick={() => {
+                <Button variant="secondary" type="button" className="h-auto min-h-9 rounded-xl whitespace-normal shadow-none" onClick={() => {
                   setAccessToken('');
                   setAccessProtection(false);
                 }}>{t('关闭访问保护（保存后生效）')}</Button>
@@ -260,7 +259,7 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({
             </fieldset>
 
             <div className="space-y-2">
-              <label htmlFor="check-interval" className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70">
+              <label htmlFor="check-interval" className="text-sm font-semibold leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70">
                 {t('自动检查更新间隔')}
               </label>
               <Select 
@@ -281,7 +280,7 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({
 
             {volumeOptions.length > 0 && (
               <div className="space-y-2">
-                <label htmlFor="install-volume" className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70">
+                <label htmlFor="install-volume" className="text-sm font-semibold leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70">
                   {t('应用安装位置')}
                 </label>
                 <Select
@@ -316,7 +315,7 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
-                  <label htmlFor="github-enabled" className="text-sm font-medium leading-none">
+                  <label htmlFor="github-enabled" className="text-sm font-semibold leading-none">
                     {t('GitHub 下载加速')}
                   </label>
                   <Button
@@ -381,7 +380,7 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
-                  <label htmlFor="docker-enabled" className="text-sm font-medium leading-none">
+                  <label htmlFor="docker-enabled" className="text-sm font-semibold leading-none">
                     {t('Docker 镜像加速')}
                   </label>
                   <Button
@@ -443,10 +442,8 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({
               </p>
             </div>
 
-            <Separator />
-
             <div className="space-y-4">
-              <h3 className="text-sm font-medium text-muted-foreground">{t('商店版本')}</h3>
+              <h3 className="text-sm font-semibold">{t('商店版本')}</h3>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2 text-sm">
                   <span className="text-muted-foreground">{t('当前版本:')}</span>
@@ -465,7 +462,7 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({
                     <Button
                       size="sm"
                       onClick={() => { onClose(); onStoreUpdate(); }}
-                      className="rounded-full"
+                      className="store-action rounded-xl"
                     >
                       <RefreshCw data-icon="inline-start" aria-hidden />
                       {t('更新商店')}
@@ -477,11 +474,11 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({
           </>)}
         </div>
 
-        <DialogFooter className="shrink-0 flex-row justify-end gap-2 border-t pt-4 sm:space-x-0">
-          <Button variant="outline" onClick={onClose} disabled={saving}>
+        <DialogFooter className="shrink-0 flex-row justify-end gap-2 pt-1 sm:space-x-0">
+          <Button variant="secondary" className="h-10 rounded-xl px-5 shadow-none" onClick={onClose} disabled={saving}>
             {t('取消')}
           </Button>
-          <Button onClick={handleSave} disabled={saving || loading}>
+          <Button className="store-action h-10 rounded-xl px-5 font-semibold" onClick={handleSave} disabled={saving || loading}>
             {saving && (
               <Loader2 className="-ml-1 mr-2 h-4 w-4 animate-spin" />
             )}

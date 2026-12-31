@@ -5,7 +5,7 @@ export function LanguageSetting() {
   const locale = useLocale();
   return (
     <div className="flex shrink-0 flex-col gap-2">
-      <label htmlFor="store-language" className="text-sm font-medium">{t('语言 / Language')}</label>
+      <label htmlFor="store-language" className="text-sm font-semibold">{t('语言 / Language')}</label>
       <Select value={locale} onValueChange={(value) => {
         if (value === 'en' || value === 'zh-CN') setLocale(value);
       }}>

@@ -6,7 +6,6 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Progress } from './TransferProgress';
 import HelpText from './HelpText';
-import { focusDialog } from '@/lib/dialogFocus';
 import { formatBytes, formatProgress, formatSpeed } from '@/lib/utils';
 import {
   Dialog,
@@ -114,8 +113,8 @@ const WizardDialog: React.FC<WizardDialogProps> = ({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onCancel()}>
-      <DialogContent tabIndex={-1} onOpenAutoFocus={focusDialog}
-        className="flex max-h-[calc(100dvh-2rem)] flex-col gap-5 p-5 outline-none sm:max-w-md sm:p-6">
+      <DialogContent
+        className="flex max-h-[calc(100dvh-2rem)] flex-col gap-5 p-5 sm:max-w-md sm:p-6">
         <DialogHeader className="shrink-0">
           <DialogTitle className="flex items-center gap-3 pr-6 text-left text-xl font-bold [overflow-wrap:anywhere]">
             <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent text-primary"><PackagePlus className="size-5" /></span>
@@ -164,6 +163,8 @@ const WizardDialog: React.FC<WizardDialogProps> = ({
                     className="h-10 rounded-xl"
                     id={`wizard-${item.field}`}
                     type={item.type === 'password' ? 'password' : 'text'}
+                    // Without it an empty field is only a faint block of colour.
+                    placeholder={item.placeholder || (item.rules?.some(rule => rule.required) ? t('请输入') : t('选填'))}
                     value={values[item.field] ?? ''}
                     onChange={(e) =>
                       setValues((v) => ({ ...v, [item.field as string]: e.target.value }))
@@ -177,8 +178,8 @@ const WizardDialog: React.FC<WizardDialogProps> = ({
           </div>
         )}
 
-        <DialogFooter className="shrink-0 flex-row justify-end gap-2 border-t pt-4 sm:space-x-0">
-          <Button className="h-10 rounded-xl px-5" variant="outline" onClick={onCancel}>
+        <DialogFooter className="shrink-0 flex-row justify-end gap-2 pt-1 sm:space-x-0">
+          <Button className="h-10 rounded-xl px-5 shadow-none" variant="secondary" onClick={onCancel}>
             {t('取消')}
           </Button>
           <Button className="store-action h-10 rounded-xl px-5 font-semibold" onClick={submit} disabled={loading}>

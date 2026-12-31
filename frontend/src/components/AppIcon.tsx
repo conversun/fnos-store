@@ -10,7 +10,7 @@ const colors = [
 
 export function AppIcon({ app }: { app: AppInfo }) {
   const [failedUrl, setFailedUrl] = useState<string>();
-  const frame = 'size-12 shrink-0 rounded-[14px] ring-1 ring-inset ring-black/5 dark:ring-white/10';
+  const frame = 'size-12 shrink-0 rounded-[14px]';
   if (app.icon_url && app.icon_url !== failedUrl) {
     return (
       <img
@@ -27,7 +27,7 @@ export function AppIcon({ app }: { app: AppInfo }) {
   const color = Array.from(app.appname).reduce((n, letter) => (n * 31 + letter.charCodeAt(0)) % colors.length, 0);
   const initial = Array.from(app.display_name.trim() || app.appname)[0];
   return (
-    <span aria-hidden className={cn(frame, 'grid place-items-center bg-linear-to-br text-2xl font-bold text-white uppercase shadow-[inset_0_1px_1px_#ffffff55,0_3px_6px_-3px_#07163666]', colors[color])}>
+    <span aria-hidden className={cn(frame, 'grid place-items-center bg-linear-to-br text-2xl font-bold text-white uppercase', colors[color])}>
       {initial}
     </span>
   );

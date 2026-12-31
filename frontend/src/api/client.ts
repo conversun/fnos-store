@@ -252,6 +252,7 @@ export interface WizardStep {
 }
 
 export interface WizardItem {
+  placeholder?: string;
   type: string;
   field?: string;
   label?: string;

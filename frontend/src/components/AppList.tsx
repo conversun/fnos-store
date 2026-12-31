@@ -25,7 +25,7 @@ const AppList: React.FC<AppListProps> = ({ apps, emptyMessage, onReset, appOpera
   if (apps.length === 0) {
     return (
       <div className="flex min-h-72 flex-col items-center justify-center gap-5 text-center">
-        <span className="grid size-20 place-items-center rounded-3xl bg-card text-primary shadow-sm ring-1 ring-border"><PackageSearch className="size-10" strokeWidth={1.7} /></span>
+        <span className="grid size-20 place-items-center rounded-3xl bg-card text-primary"><PackageSearch className="size-10" strokeWidth={1.7} /></span>
         <p role="status" className="max-w-full text-base font-semibold [overflow-wrap:anywhere]">{emptyMessage}</p>
         {onReset && <Button onClick={onReset} className="store-action h-10 rounded-xl px-5">{t('清除筛选')}</Button>}
       </div>

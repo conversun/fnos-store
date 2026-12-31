@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { RefreshCw, Settings, Loader2, CircleX, CircleCheck, WifiOff, ExternalLink } from 'lucide-react';
 import { Button } from './components/ui/button';
 import StoreCatalog from './components/StoreCatalog';
+import { focusDialog } from '@/lib/dialogFocus';
 import { switchActiveDownloads, type MirrorKind } from './api/client';
 import { AppIcon } from './components/AppIcon';
 import AppDetailDialog from './components/AppDetailDialog';
@@ -690,7 +691,7 @@ const App: React.FC = () => {
                   <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
                   {t('重试')}
                 </Button>
-                <Button size="sm" variant="outline" onClick={() => setSettingsVisible(true)}>
+                <Button size="sm" variant="secondary" onClick={() => setSettingsVisible(true)}>
                   <Settings className="mr-1.5 h-3.5 w-3.5" />
                   {t('更换加速节点')}
                 </Button>
@@ -749,16 +750,16 @@ const App: React.FC = () => {
       )}
       
       <AlertDialog open={!!pendingUninstallApp} onOpenChange={(open) => !open && setPendingUninstallApp(null)}>
-        <AlertDialogContent>
+        <AlertDialogContent tabIndex={-1} onOpenAutoFocus={focusDialog} className="gap-6 outline-none">
           <AlertDialogHeader>
             <AlertDialogTitle>{t('确认卸载')}</AlertDialogTitle>
             <AlertDialogDescription>
               {t('确定要卸载 {name} 吗？此操作无法撤销。', { name: pendingUninstallApp?.display_name ?? '' })}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('取消')}</AlertDialogCancel>
-            <AlertDialogAction onClick={confirmUninstall}>
+          <AlertDialogFooter className="gap-2 sm:space-x-0">
+            <AlertDialogCancel className="mt-0 h-10 rounded-xl border-0 bg-secondary text-secondary-foreground shadow-none">{t('取消')}</AlertDialogCancel>
+            <AlertDialogAction className="h-10 rounded-xl bg-destructive text-destructive-foreground shadow-none hover:bg-destructive/90" onClick={confirmUninstall}>
               {t('确认卸载')}
             </AlertDialogAction>
           </AlertDialogFooter>
@@ -766,16 +767,16 @@ const App: React.FC = () => {
       </AlertDialog>
 
       <AlertDialog open={!!pendingCleanupApp} onOpenChange={(open) => !open && setPendingCleanupApp(null)}>
-        <AlertDialogContent>
+        <AlertDialogContent tabIndex={-1} onOpenAutoFocus={focusDialog} className="gap-6 outline-none">
           <AlertDialogHeader>
             <AlertDialogTitle>{t('确认清理残留')}</AlertDialogTitle>
             <AlertDialogDescription>
               {t('{name} 在应用中心已无注册（卸载会失败），此操作将删除其磁盘残留（含数据目录）。确定继续吗？', { name: pendingCleanupApp?.display_name ?? '' })}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('取消')}</AlertDialogCancel>
-            <AlertDialogAction onClick={confirmCleanup}>
+          <AlertDialogFooter className="gap-2 sm:space-x-0">
+            <AlertDialogCancel className="mt-0 h-10 rounded-xl border-0 bg-secondary text-secondary-foreground shadow-none">{t('取消')}</AlertDialogCancel>
+            <AlertDialogAction className="h-10 rounded-xl bg-destructive text-destructive-foreground shadow-none hover:bg-destructive/90" onClick={confirmCleanup}>
               {t('确认清理')}
             </AlertDialogAction>
           </AlertDialogFooter>
@@ -823,9 +824,9 @@ const App: React.FC = () => {
             <div className="flex justify-end gap-2 pt-1">
               {successInfo.app.service_port && (
                 <Button
-                  variant="outline"
+                  variant="secondary"
                   size="sm"
-                  className="rounded-full px-4"
+                  className="rounded-xl px-4 shadow-none"
                   onClick={() => {
                     window.open(`${window.location.protocol}//${window.location.hostname}:${successInfo.app.service_port}`, '_blank');
                     setSuccessInfo(null);
@@ -837,7 +838,7 @@ const App: React.FC = () => {
               )}
               <Button
                 size="sm"
-                className="rounded-full px-4"
+                className="rounded-xl px-4 shadow-none"
                 onClick={() => setSuccessInfo(null)}
               >
                 {t('确定')}

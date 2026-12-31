@@ -50,6 +50,15 @@ interface Props extends Omit<ComponentProps<typeof AppList>, 'emptyMessage' | 'o
   children?: ReactNode;
 }
 
+/** Browsers that block site storage throw on access. */
+function readCollapsed() {
+  try {
+    return localStorage.getItem('sidebar-collapsed') === 'true';
+  } catch {
+    return false;
+  }
+}
+
 export default function StoreCatalog({ apps, lastCheck, checking, onCheck, storeHasUpdate, onSettings, settingsVisible, mirrorsIdle, onMirrorSaved, children, ...actions }: Props) {
   const locale = useLocale();
   const [filter, setFilter] = useState<Filter>('all');
@@ -57,7 +66,7 @@ export default function StoreCatalog({ apps, lastCheck, checking, onCheck, store
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState('default');
   const [menuOpen, setMenuOpen] = useState(false);
-  const [collapsed, setCollapsed] = useState(() => localStorage.getItem('sidebar-collapsed') === 'true');
+  const [collapsed, setCollapsed] = useState(readCollapsed);
   const search = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -145,7 +154,7 @@ export default function StoreCatalog({ apps, lastCheck, checking, onCheck, store
             >
               <span className="relative">
                 <Icon aria-hidden />
-                {notify && <span className="absolute -top-1 -right-1 size-2 rounded-full bg-amber-300 ring-2 ring-[#101c36]" />}
+                {notify && <span className="absolute -top-1 -right-1 size-2 rounded-full bg-amber-300" />}
               </span>
               {!compact && (
                 <>
@@ -169,7 +178,7 @@ export default function StoreCatalog({ apps, lastCheck, checking, onCheck, store
         <div className={cn('flex h-20 shrink-0 items-center gap-2 px-4 xl:gap-3 xl:px-5', compact && 'justify-center px-0 xl:px-0')}>
           {!compact && (
             <>
-              <img src="./vite.svg" alt="" className="size-9 shrink-0 rounded-xl shadow-md" />
+              <img src="./vite.svg" alt="" className="size-9 shrink-0 rounded-xl" />
               <span className="text-lg font-bold tracking-tight whitespace-nowrap xl:text-xl">fnOS Apps</span>
             </>
           )}
@@ -178,7 +187,9 @@ export default function StoreCatalog({ apps, lastCheck, checking, onCheck, store
               aria-label={toggle} title={toggle}
               onClick={() => {
                 setCollapsed(!collapsed);
-                localStorage.setItem('sidebar-collapsed', String(!collapsed));
+                try {
+                  localStorage.setItem('sidebar-collapsed', String(!collapsed));
+                } catch { /* Still collapses for this visit. */ }
               }}
             >
               {compact ? <PanelLeftOpen /> : <PanelLeftClose />}
@@ -194,7 +205,7 @@ export default function StoreCatalog({ apps, lastCheck, checking, onCheck, store
             return item(t(cat.label), cat.icon, () => setCategory(cat), category === cat, count);
           })}
         </nav>
-        <div className="space-y-1 border-t p-3">
+        <div className="space-y-1 p-3 pt-5">
           {item(t('问题反馈'), MessageCircle, () => window.open('https://github.com/conversun/fnos-apps/issues/new?template=bug-report.yml', '_blank', 'noopener,noreferrer'))}
           {item(t('设置'), Settings, onSettings, undefined, undefined, storeHasUpdate)}
           {!compact && (
@@ -209,7 +220,7 @@ export default function StoreCatalog({ apps, lastCheck, checking, onCheck, store
 
   return (
     <div className="flex min-h-dvh bg-canvas">
-      <aside className={cn('store-nav sticky top-0 hidden h-dvh shrink-0 flex-col border-r md:flex', collapsed ? 'w-16' : 'w-56 xl:w-60')}>
+      <aside className={cn('store-nav sticky top-0 hidden h-dvh shrink-0 flex-col md:flex', collapsed ? 'w-16' : 'w-56 xl:w-60')}>
         {navigation(false)}
       </aside>
       <Tabs className="min-w-0 flex-1" value={filter} onValueChange={value => setFilter(value as Filter)}>
@@ -221,7 +232,7 @@ export default function StoreCatalog({ apps, lastCheck, checking, onCheck, store
                   <Menu />
                 </Button>
               </SheetTrigger>
-              <LocalizedSheetContent side="left" className="store-nav flex w-64 flex-col gap-0 p-0 data-[state=closed]:duration-150 data-[state=open]:duration-200">
+              <LocalizedSheetContent side="left" className="store-nav flex w-64 flex-col gap-0 border-0 p-0 data-[state=closed]:duration-150 data-[state=open]:duration-200">
                 <SheetTitle className="sr-only">{t('导航')}</SheetTitle>
                 {navigation(true)}
               </LocalizedSheetContent>
@@ -237,11 +248,11 @@ export default function StoreCatalog({ apps, lastCheck, checking, onCheck, store
                 </Button>
               )}
             </div>
-            <div className="order-last flex w-full gap-2 lg:order-none lg:w-auto lg:gap-3">
+            <div className="order-last flex w-full items-center gap-2 rounded-[14px] bg-card lg:order-none lg:w-auto lg:gap-3">
               <div className="relative min-w-0 flex-1 lg:w-52 2xl:w-80">
                 <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
                 <Input ref={search} aria-label={t('搜索应用...')} placeholder={t('搜索应用...')}
-                  className="h-10 rounded-xl bg-card px-9 shadow-xs focus-visible:ring-2"
+                  className="h-11 rounded-[14px] border-0 px-9 shadow-none"
                   value={query} onChange={event => setQuery(event.target.value)}
                   onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) setQuery(''); }}
                 />
@@ -251,10 +262,10 @@ export default function StoreCatalog({ apps, lastCheck, checking, onCheck, store
                     onClick={() => { setQuery(''); search.current?.focus(); }}>
                     <X />
                   </Button>
-                ) : <kbd className="pointer-events-none absolute top-1/2 right-2 hidden -translate-y-1/2 rounded border bg-card px-1.5 text-xs text-muted-foreground md:block">/</kbd>}
+                ) : <kbd className="pointer-events-none absolute top-1/2 right-2 hidden -translate-y-1/2 rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground md:block">/</kbd>}
               </div>
               <Select value={sort} onValueChange={setSort}>
-                <SelectTrigger aria-label={t('排序')} className="h-10 w-auto gap-2 rounded-xl bg-card font-medium shadow-xs focus:ring-2">
+                <SelectTrigger aria-label={t('排序')} className="h-11 w-auto gap-2 rounded-[14px] border-0 font-medium shadow-none hover:bg-accent focus:ring-0">
                   <ArrowUpDown className="size-4 text-muted-foreground" /><SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -267,26 +278,26 @@ export default function StoreCatalog({ apps, lastCheck, checking, onCheck, store
             </div>
             <MirrorSwitcher idle={mirrorsIdle} settingsVisible={settingsVisible} onSettings={onSettings} onSaved={onMirrorSaved}
               operations={actions.appOperations} />
-            <Button variant="outline" className="h-10 rounded-xl bg-card px-3 font-semibold shadow-xs xl:px-4" disabled={checking} onClick={onCheck}
+            <Button variant="ghost" className="h-11 rounded-[14px] bg-card px-3 font-semibold text-primary xl:px-4" disabled={checking} onClick={onCheck}
               title={`${t('上次检查')} ${lastChecked}`}>
               <RefreshCw className={cn(checking && 'animate-spin')} />
               <span className="sr-only xl:not-sr-only">{checking ? t('检查中...') : t('立即检查')}</span>
             </Button>
           </div>
           <TabsList aria-label={t('筛选应用')}
-            className="flex h-11 w-full justify-between gap-0.5 rounded-[14px] bg-secondary p-1 text-secondary-foreground sm:h-12 sm:w-fit sm:gap-1">
+            className="flex h-10 w-full justify-between gap-0.5 bg-transparent p-0 text-secondary-foreground sm:w-fit sm:gap-2">
             {filters.map(({ key, label, icon: Icon }) => {
               const count = inCategory(groups[key]).length;
               return (
                 <TabsTrigger
                   key={key} value={key} aria-label={t(label)}
                   aria-description={count === 1 ? t('1 个应用') : t('{count} 个应用', { count })}
-                  className="h-full grow gap-1 rounded-[10px] px-0.5 text-xs font-semibold transition-colors hover:bg-card data-[state=active]:bg-foreground data-[state=active]:text-background sm:gap-1.5 sm:px-2 sm:text-sm @min-[36rem]:px-3 @min-[42rem]:px-4"
+                  className="h-full grow gap-1 rounded-xl px-0.5 text-xs font-semibold transition-colors hover:bg-card data-[state=active]:bg-foreground data-[state=active]:text-background data-[state=active]:shadow-none sm:gap-1.5 sm:px-2 sm:text-sm @min-[36rem]:px-3 @min-[42rem]:px-4"
                 >
                   <Icon aria-hidden className="hidden size-4 @min-[36rem]:block" />
                   {t(label)}
                   <span className={cn('rounded-md px-0.5 text-[11px] leading-4 tabular-nums sm:px-1.5 sm:text-xs sm:leading-5',
-                    filter === key ? 'bg-background/15' : 'bg-card',
+                    filter === key ? 'bg-background/15' : 'text-muted-foreground',
                     key === 'update_available' && filter !== key && count > 0 && 'bg-primary text-primary-foreground')}>
                     {count}
                   </span>
