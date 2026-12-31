@@ -42,8 +42,8 @@ function formatBytes(bytes: number): string {
 
 function latencyColor(result: MirrorCheckResult): string {
   if (result.status !== 'ok') return 'text-muted-foreground';
-  if (result.latency_ms <= 300) return 'text-green-600';
-  if (result.latency_ms <= 800) return 'text-yellow-600';
+  if (result.latency_ms <= 1000) return 'text-green-600';
+  if (result.latency_ms <= 3000) return 'text-yellow-600';
   return 'text-red-500';
 }
 

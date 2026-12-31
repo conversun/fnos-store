@@ -15,13 +15,13 @@ export function ManualDownloadButton({ appname, prominent, className, onDownload
   return (
     <Button
       asChild
-      variant={prominent ? 'default' : 'outline'}
+      variant={prominent ? 'default' : 'ghost'}
       size={prominent ? 'default' : 'sm'}
-      className={cn('rounded-full', className)}
+      className={cn('rounded-full', !prominent && 'gap-1.5 px-2.5 text-muted-foreground hover:text-primary', className)}
     >
       <a href={appDownloadUrl(appname)} download aria-description={appname} onClick={onDownload}>
         <Download data-icon="inline-start" aria-hidden />
-        {t('手动下载 FPK')}
+        {t('下载FPK')}
       </a>
     </Button>
   );

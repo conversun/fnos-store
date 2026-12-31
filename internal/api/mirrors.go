@@ -2,7 +2,8 @@ package api
 
 import (
 	"context"
-	"fmt"
+	"errors"
+	"io"
 	"net/http"
 	"sync"
 	"time"
@@ -22,150 +23,106 @@ type mirrorCheckResponse struct {
 	DockerMirrors []mirrorCheckResult `json:"docker_mirrors"`
 }
 
-const checkTimeout = 5 * time.Second
+const (
+	checkTimeout     = 8 * time.Second
+	gitHubCheckURL   = "https://github.com/conversun/fnos-store/releases/download/v1.9.17/store-server-linux-amd64"
+	gitHubCheckBytes = 256 * 1024
+)
 
+// Tried in order: a mirror is judged by an image from a registry it carries.
+var dockerCheckImages = []string{
+	"docker.io/library/alpine:latest",
+	"ghcr.io/paperless-ngx/paperless-ngx:latest",
+}
+
+// handleCheckMirrors measures real work: the first 256 KiB of a release file
+// through each GitHub mirror, and an image manifest through each registry
+// mirror. A reachable host that refuses the content counts as failed.
 func (s *Server) handleCheckMirrors(w http.ResponseWriter, r *http.Request) {
 	checkType := r.URL.Query().Get("type") // "github", "docker", or "" (both)
-
-	ghMirrors := config.GitHubMirrorOptions()
-	dkMirrors := config.DockerMirrorOptions()
-
 	cfg := config.Config{}
 	if s.configMgr != nil {
 		cfg = s.configMgr.Get()
 	}
 
-	skipGH := checkType == "docker"
-	skipDK := checkType == "github"
-
-	total := len(ghMirrors) + len(dkMirrors)
-	type indexedResult struct {
-		index  int
-		result mirrorCheckResult
-		isGH   bool
-	}
-	results := make(chan indexedResult, total)
-
+	resp := mirrorCheckResponse{GitHubMirrors: []mirrorCheckResult{}, DockerMirrors: []mirrorCheckResult{}}
+	var mu sync.Mutex
 	var wg sync.WaitGroup
+	check := func(out *[]mirrorCheckResult, key, label string, probe func(context.Context) error) {
+		wg.Go(func() {
+			latency, status := timeProbe(r.Context(), probe)
+			mu.Lock()
+			defer mu.Unlock()
+			*out = append(*out, mirrorCheckResult{Key: key, Label: label, LatencyMs: latency, Status: status})
+		})
+	}
 
-	// Check GitHub mirrors concurrently
-	if !skipGH {
-		for i, m := range ghMirrors {
-			if m.Key == "direct" || m.Key == "custom" {
-				continue
+	if checkType != "docker" {
+		for _, m := range config.GitHubMirrorOptions() {
+			prefix := config.GitHubMirrorPrefix(m.Key, cfg)
+			if prefix == "" {
+				continue // direct, or custom without an address
 			}
-			wg.Add(1)
-			go func(idx int, mirror config.GitHubMirror) {
-				defer wg.Done()
-				testURL := mirror.URL + "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-amd64"
-				latency, status := checkURL(r.Context(), testURL)
-				results <- indexedResult{
-					index:  idx,
-					isGH:   true,
-					result: mirrorCheckResult{Key: mirror.Key, Label: mirror.Label, LatencyMs: latency, Status: status},
+			check(&resp.GitHubMirrors, m.Key, m.Label, func(ctx context.Context) error {
+				return probeGitHubMirror(ctx, prefix+gitHubCheckURL)
+			})
+		}
+	}
+	if checkType != "github" {
+		for _, m := range config.DockerMirrorOptions() {
+			if m.Key == "custom" {
+				m = config.CustomDockerMirror(cfg)
+			}
+			for _, image := range dockerCheckImages {
+				if ref := m.Ref(image); ref != "" {
+					check(&resp.DockerMirrors, m.Key, m.Label, func(ctx context.Context) error {
+						return probeImage(ctx, ref)
+					})
+					break
 				}
-			}(i, m)
+			}
 		}
 	}
-
-	// Check custom GitHub mirror if configured
-	if !skipGH && cfg.CustomGitHubMirror != "" {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			testURL := cfg.CustomGitHubMirror + "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-amd64"
-			latency, status := checkURL(r.Context(), testURL)
-			results <- indexedResult{
-				index:  -1,
-				isGH:   true,
-				result: mirrorCheckResult{Key: "custom", Label: "自定义", LatencyMs: latency, Status: status},
-			}
-		}()
-	}
-
-	// Check Docker mirrors concurrently
-	if !skipDK {
-		for i, m := range dkMirrors {
-			if m.Key == "direct" || m.Key == "custom" {
-				continue
-			}
-			wg.Add(1)
-			go func(idx int, mirror config.DockerMirror) {
-				defer wg.Done()
-				testURL := fmt.Sprintf("https://%sv2/", mirror.URL)
-				latency, status := checkURL(r.Context(), testURL)
-				results <- indexedResult{
-					index:  idx,
-					isGH:   false,
-					result: mirrorCheckResult{Key: mirror.Key, Label: mirror.Label, LatencyMs: latency, Status: status},
-				}
-			}(i, m)
-		}
-	}
-
-	// Check custom Docker mirror if configured
-	if !skipDK && cfg.CustomDockerMirror != "" {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			testURL := fmt.Sprintf("https://%sv2/", cfg.CustomDockerMirror)
-			latency, status := checkURL(r.Context(), testURL)
-			results <- indexedResult{
-				index:  -1,
-				isGH:   false,
-				result: mirrorCheckResult{Key: "custom", Label: "自定义", LatencyMs: latency, Status: status},
-			}
-		}()
-	}
-
-	go func() {
-		wg.Wait()
-		close(results)
-	}()
-
-	var ghResults, dkResults []mirrorCheckResult
-	for r := range results {
-		if r.isGH {
-			ghResults = append(ghResults, r.result)
-		} else {
-			dkResults = append(dkResults, r.result)
-		}
-	}
-
-	if ghResults == nil {
-		ghResults = []mirrorCheckResult{}
-	}
-	if dkResults == nil {
-		dkResults = []mirrorCheckResult{}
-	}
-
-	writeJSON(w, http.StatusOK, mirrorCheckResponse{
-		GitHubMirrors: ghResults,
-		DockerMirrors: dkResults,
-	})
+	wg.Wait()
+	writeJSON(w, http.StatusOK, resp)
 }
 
-func checkURL(parent context.Context, url string) (latencyMs int, status string) {
+func timeProbe(parent context.Context, probe func(context.Context) error) (latencyMs int, status string) {
 	ctx, cancel := context.WithTimeout(parent, checkTimeout)
 	defer cancel()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
-	if err != nil {
-		return 0, "error"
-	}
-
 	start := time.Now()
-	resp, err := http.DefaultClient.Do(req)
-	elapsed := time.Since(start)
+	err := probe(ctx)
+	latencyMs = int(time.Since(start).Milliseconds())
+	switch {
+	case err == nil:
+		return latencyMs, "ok"
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return latencyMs, "timeout"
+	default:
+		return latencyMs, "error"
+	}
+}
 
+func probeGitHubMirror(ctx context.Context, url string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		if ctx.Err() == context.DeadlineExceeded {
-			return int(elapsed.Milliseconds()), "timeout"
-		}
-		return int(elapsed.Milliseconds()), "error"
+		return err
+	}
+	req.Header.Set("Range", "bytes=0-262143")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
 	}
 	defer resp.Body.Close()
-
-	// Any response (even 401/403) proves the mirror is reachable
-	return int(elapsed.Milliseconds()), "ok"
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
+		return errors.New(resp.Status)
+	}
+	head := make([]byte, gitHubCheckBytes)
+	if _, err := io.ReadFull(resp.Body, head); err != nil {
+		return err
+	}
+	if string(head[:4]) != "\x7fELF" {
+		return errors.New("unexpected content")
+	}
+	return nil
 }

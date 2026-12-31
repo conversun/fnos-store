@@ -174,7 +174,7 @@ func TestBuildIssueURL(t *testing.T) {
 		Timestamp:    "2026-06-18T10:11:12Z",
 	}
 
-	got, err := BuildIssueURL(report)
+	got, err := BuildIssueURL(report, "")
 	if err != nil {
 		t.Fatalf("BuildIssueURL returned error: %v", err)
 	}
@@ -233,11 +233,18 @@ func TestBuildIssueURLOversize(t *testing.T) {
 		Timestamp:    "2026-06-18T10:11:12Z",
 	}
 
-	got, err := BuildIssueURL(report)
+	got, err := BuildIssueURL(report, "")
 	if err == nil {
 		t.Fatalf("expected oversize URL error, got nil and URL len=%d", len(got))
 	}
 	if got != "" {
 		t.Fatalf("oversize URL should be empty, got %q", got)
+	}
+}
+
+func TestThirdPartyIssueGoesToItsAuthor(t *testing.T) {
+	got, err := BuildIssueURL(DiagnosticReport{DisplayName: "App", FailedStep: "installing"}, "https://github.com/o/r/releases/latest")
+	if err != nil || !strings.HasPrefix(got, "https://github.com/o/r/issues/new?") {
+		t.Fatalf("got %q, %v", got, err)
 	}
 }

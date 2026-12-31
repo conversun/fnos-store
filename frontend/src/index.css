@@ -71,25 +71,25 @@
 
 :root {
   --background: 0 0% 100%;
-  --foreground: 240 10% 3.9%;
+  --foreground: 222 35% 14%;
   --card: 0 0% 100%;
-  --card-foreground: 240 10% 3.9%;
+  --card-foreground: 222 35% 14%;
   --popover: 0 0% 100%;
   --popover-foreground: 240 10% 3.9%;
   /* Primary uses fnOS-style blue (matches dark mode) instead of near-black,
      so the install / update buttons read as a clear action color. */
-  --primary: 211 70% 55%;
+  --primary: 220 78% 47%;
   --primary-foreground: 0 0% 100%;
-  --secondary: 240 4.8% 95.9%;
+  --secondary: 216 32% 95%;
   --secondary-foreground: 240 5.9% 10%;
-  --muted: 240 4.8% 95.9%;
-  --muted-foreground: 240 3.8% 46.1%;
-  --accent: 240 4.8% 95.9%;
+  --muted: 216 33% 95%;
+  --muted-foreground: 218 14% 40%;
+  --accent: 216 32% 95%;
   --accent-foreground: 240 5.9% 10%;
   --destructive: 0 84.2% 60.2%;
   --destructive-foreground: 0 0% 98%;
-  --border: 240 5.9% 90%;
-  --input: 240 5.9% 90%;
+  --border: 217 23% 89%;
+  --input: 217 23% 87%;
   --ring: 211 70% 55%;
   --chart-1: 12 76% 61%;
   --chart-2: 173 58% 39%;
@@ -100,24 +100,24 @@
 }
 
 .dark {
-  --background: 0 0% 5%;
-  --foreground: 0 0% 87%;
-  --card: 0 0% 8%;
-  --card-foreground: 0 0% 87%;
-  --popover: 0 0% 8%;
-  --popover-foreground: 0 0% 87%;
-  --primary: 211 70% 55%;
-  --primary-foreground: 0 0% 100%;
-  --secondary: 0 0% 12%;
-  --secondary-foreground: 0 0% 87%;
-  --muted: 0 0% 12%;
-  --muted-foreground: 0 0% 55%;
-  --accent: 0 0% 12%;
-  --accent-foreground: 0 0% 87%;
+  --background: 222 20% 7%;
+  --foreground: 220 20% 94%;
+  --card: 220 17% 13%;
+  --card-foreground: 220 20% 94%;
+  --popover: 220 17% 13%;
+  --popover-foreground: 220 20% 94%;
+  --primary: 214 98% 72%;
+  --primary-foreground: 222 45% 12%;
+  --secondary: 219 16% 20%;
+  --secondary-foreground: 220 20% 94%;
+  --muted: 222 16% 15%;
+  --muted-foreground: 218 13% 70%;
+  --accent: 219 16% 20%;
+  --accent-foreground: 220 20% 94%;
   --destructive: 0 62.8% 40%;
   --destructive-foreground: 0 0% 98%;
-  --border: 0 0% 14%;
-  --input: 0 0% 14%;
+  --border: 218 13% 23%;
+  --input: 218 13% 29%;
   --ring: 211 70% 55%;
   --chart-1: 220 70% 50%;
   --chart-2: 160 60% 45%;
@@ -132,6 +132,20 @@
   }
   body {
     @apply bg-background text-foreground;
+    font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  button:not(:disabled), a[href] {
+    cursor: pointer;
+  }
+  html {
+    scroll-padding-top: 10rem;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
   }
   .overflow-y-auto {
     -webkit-overflow-scrolling: touch;

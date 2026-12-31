@@ -42,6 +42,11 @@ func (s *Server) handleInstall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if app.DownloadURL == "" {
+		writeAPIError(w, http.StatusNotFound, "no download available")
+		return
+	}
+
 	// Wizard answers ride along as a query param so the SSE POST body stays
 	// free; the browser sends them from the form rendered off /wizard.
 	s.runInstallLikeOperation(w, r, "install", appname, app, parseWizardParams(r))

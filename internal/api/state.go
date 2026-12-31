@@ -22,35 +22,58 @@ func (s *Server) refreshRegistry(ctx context.Context) error {
 		return errors.New("source/registry not configured")
 	}
 
-	localApps, err := core.ScanInstalled(s.appsDir)
+	var wg sync.WaitGroup
+	wg.Go(func() { _ = s.refreshRecommended(ctx) })
+	remoteApps, fetchErr := s.source.FetchApps(ctx)
+	wg.Wait()
+
+	// Preserve existing registry when all remote/cache/local fallbacks fail.
+	if remoteApps != nil || fetchErr == nil {
+		if err := s.mergeCatalog(remoteApps); err != nil {
+			return err
+		}
+	} else {
+		s.markChecked()
+	}
+
+	s.refreshRuntimeStatus()
+	return fetchErr
+}
+
+// mergeCatalog rebuilds the registry from the main catalog, the recommended
+// third-party apps and what is installed on this machine.
+func (s *Server) mergeCatalog(mainApps []source.RemoteApp) error {
+	remoteApps := source.MergeRecommended(mainApps, s.listRecommendedApps(), s.platform)
+	var thirdParty []string
+	for _, app := range remoteApps {
+		if app.ThirdParty && !app.LinkOnly {
+			thirdParty = append(thirdParty, app.AppName)
+		}
+	}
+	localApps, err := core.ScanInstalled(s.appsDir, thirdParty...)
 	if err != nil {
 		return err
 	}
-
-	remoteApps, fetchErr := s.source.FetchApps(ctx)
 
 	var installedTags map[string]string
 	if s.cacheStore != nil {
 		installedTags = s.cacheStore.InstalledTags()
 	}
+	s.mu.Lock()
+	s.registry.Merge(localApps, remoteApps, installedTags)
+	s.mu.Unlock()
+	s.markChecked()
+	return nil
+}
 
+func (s *Server) markChecked() {
 	now := time.Now()
 	s.mu.Lock()
-	// Preserve existing registry when all remote/cache/local fallbacks fail.
-	if remoteApps != nil || fetchErr == nil {
-		s.registry.Merge(localApps, remoteApps, installedTags)
-	}
 	s.lastCheck = now
 	s.mu.Unlock()
-
 	if s.cacheStore != nil {
 		s.cacheStore.SetLastCheckAt(now)
 	}
-
-	_ = s.refreshRecommended(ctx)
-
-	s.refreshRuntimeStatus()
-	return fetchErr
 }
 
 func (s *Server) RefreshRegistry(ctx context.Context) error {
@@ -99,9 +122,11 @@ func (s *Server) refreshRecommended(ctx context.Context) error {
 	}
 
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(apps) == 0 && len(s.recommendedApps) > 0 {
+		return nil // every source failed; keep what we have
+	}
 	s.recommendedApps = append([]source.RecommendedApp(nil), apps...)
-	s.mu.Unlock()
-
 	return nil
 }
 

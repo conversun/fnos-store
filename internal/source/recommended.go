@@ -5,8 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
 
 	"fnos-store/internal/config"
 )
@@ -21,6 +25,87 @@ type RecommendedApp struct {
 	GitHubRepo    string `json:"github_repo"`
 	LatestVersion string `json:"latest_version"`
 	UpdatedAt     string `json:"updated_at"`
+	Category      string `json:"category"`
+	// Package is resolved from the author's release by fnos-apps CI. Entries
+	// without one can only be opened in the browser.
+	Package *RecommendedPackage `json:"package"`
+}
+
+type RecommendedPackage struct {
+	AppName         string                     `json:"appname"`
+	Version         string                     `json:"version"`
+	FpkVersion      string                     `json:"fpk_version"`
+	AppType         string                     `json:"app_type"`
+	ServicePort     int                        `json:"service_port"`
+	ServicePortSpec string                     `json:"service_port_spec"`
+	Files           map[string]RecommendedFile `json:"files"`
+}
+
+type RecommendedFile struct {
+	URL    string `json:"url"`
+	SHA256 string `json:"sha256"`
+	Size   int64  `json:"size"`
+}
+
+var (
+	packageNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	sha256Pattern      = regexp.MustCompile(`^[0-9a-f]{64}$`)
+)
+
+func (f RecommendedFile) valid() bool {
+	return strings.HasPrefix(f.URL, "https://github.com/") && strings.HasSuffix(f.URL, ".fpk") &&
+		sha256Pattern.MatchString(f.SHA256)
+}
+
+// MergeRecommended appends third-party apps to the main catalog. The main
+// catalog wins when both carry an app, and packages built only for another
+// architecture are left out.
+func MergeRecommended(apps []RemoteApp, recommended []RecommendedApp, platform string) []RemoteApp {
+	merged := slices.Clone(apps)
+	seen := make(map[string]bool, len(apps)+len(recommended))
+	for _, app := range apps {
+		seen[app.AppName] = true
+	}
+	for _, r := range recommended {
+		app := RemoteApp{
+			AppName:     r.Name,
+			DisplayName: r.DisplayName,
+			Description: r.Description,
+			Version:     r.LatestVersion,
+			UpdatedAt:   r.UpdatedAt,
+			Category:    r.Category,
+			Source:      "recommended",
+			ThirdParty:  true,
+			SourceURL:   r.SourceURL,
+			LinkOnly:    true,
+		}
+		if p := r.Package; p != nil && packageNamePattern.MatchString(p.AppName) && len(p.Files) > 0 {
+			file, ok := p.Files[platform]
+			if !ok {
+				continue
+			}
+			if file.valid() {
+				app.AppName = p.AppName
+				app.Version = p.Version
+				app.FpkVersion = p.FpkVersion
+				app.AppType = p.AppType
+				app.ServicePort = p.ServicePort
+				app.ServicePortSpec = p.ServicePortSpec
+				app.Platforms = slices.Sorted(maps.Keys(p.Files))
+				app.FpkURL = file.URL
+				app.SHA256 = file.SHA256
+				app.Size = file.Size
+				app.LinkOnly = false
+			}
+		}
+		// The slug check covers entries that were later packaged here.
+		if app.AppName == "" || seen[app.AppName] || seen[r.Name] {
+			continue
+		}
+		seen[app.AppName] = true
+		merged = append(merged, app)
+	}
+	return merged
 }
 
 type recommendedPayload struct {

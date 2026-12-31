@@ -71,7 +71,19 @@ func TruncateError(s string) string {
 	return validUTF8Prefix(s, MaxErrorMsgBytes)
 }
 
-func BuildIssueURL(r DiagnosticReport) (string, error) {
+// BuildIssueURL prefills an issue. Third-party apps pass their GitHub release
+// page so the report reaches the author who can fix it.
+func BuildIssueURL(r DiagnosticReport, thirdPartySource string) (string, error) {
+	if repo, _, ok := strings.Cut(thirdPartySource, "/releases"); ok && strings.HasPrefix(repo, "https://github.com/") {
+		values := url.Values{}
+		values.Set("title", fmt.Sprintf("[fnOS] %s: %s", r.DisplayName, r.FailedStep))
+		values.Set("body", issueDescription(r)+"\n\n```\n"+r.LogTail+"\n```")
+		issueURL := repo + "/issues/new?" + values.Encode()
+		if len(issueURL) > MaxURLBytes {
+			return repo + "/issues/new", nil
+		}
+		return issueURL, nil
+	}
 	values := url.Values{}
 	values.Set("template", IssueTemplate)
 	values.Set("app", r.App)

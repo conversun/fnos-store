@@ -1,99 +1,72 @@
 package config
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+)
 
-// TestDockerFallbackPrefixes locks the mirror fallback chain used when a
-// Docker image pull is denied by the selected mirror (conversun/fnos-apps
-// #267, #266, #257, #248): the selected source goes first, every other real
-// mirror follows in declaration order, and a direct pull ("") is always
-// present exactly once — last for mirror selections, first for direct.
-func TestDockerFallbackPrefixes(t *testing.T) {
-	// realMirrors mirrors the dockerMirrors declaration order, excluding the
-	// custom/direct pseudo-entries.
-	realMirrors := []string{
-		"m.daocloud.io/",
-		"docker.1ms.run/",
-		"docker.m.daocloud.io/",
-		"hub.rat.dev/",
-		"docker.1panel.live/",
-		"dockerproxy.net/",
-		"registry.cyou/",
-	}
-
-	// chainOf builds the expected chain for a mirror selection: selected
-	// first, the other real mirrors in declaration order, direct last.
-	chainOf := func(selected string) []string {
-		chain := []string{selected}
-		for _, m := range realMirrors {
-			if m != selected {
-				chain = append(chain, m)
-			}
-		}
-		return append(chain, "")
-	}
-
+// Each mirror gets the ref shape it actually serves. A docker.io-only mirror
+// must never be asked for ghcr.io images (conversun/fnos-apps#286, #267).
+func TestDockerPullRefs(t *testing.T) {
+	const hub, ghcr, other = "docker.io/library/nginx:1", "ghcr.io/o/img:1", "docker.cnb.cool/o/img:1"
 	cases := []struct {
-		name string
-		key  string
-		cfg  Config
-		want []string
+		name, key, custom, image, selected string
+		contains                           []string
 	}{
-		{
-			name: "daocloud selection starts with m.daocloud.io and ends direct",
-			key:  "daocloud",
-			cfg:  Config{DockerMirror: "daocloud"},
-			want: chainOf("m.daocloud.io/"),
-		},
-		{
-			name: "docker-1ms selection starts with docker.1ms.run",
-			key:  "docker-1ms",
-			cfg:  Config{DockerMirror: "docker-1ms"},
-			want: chainOf("docker.1ms.run/"),
-		},
-		{
-			name: "custom prefix first, then real mirrors, then direct",
-			key:  "custom",
-			cfg:  Config{DockerMirror: "custom", CustomDockerMirror: "mirror.example.com/"},
-			want: chainOf("mirror.example.com/"),
-		},
-		{
-			name: "direct selection keeps the real mirrors as fallbacks",
-			key:  "direct",
-			cfg:  Config{DockerMirror: "direct"},
-			want: append([]string{""}, realMirrors...),
-		},
+		{"multi-registry mirror", "daocloud", "", hub, "m.daocloud.io/docker.io/library/nginx:1", []string{"docker.1ms.run/library/nginx:1", hub}},
+		{"docker.io-only shape", "docker-1ms", "", hub, "docker.1ms.run/library/nginx:1", []string{"m.daocloud.io/docker.io/library/nginx:1", hub}},
+		{"ghcr host rewrite", "docker-1ms", "", ghcr, "ghcr.1ms.run/o/img:1", []string{"ghcr.nju.edu.cn/o/img:1", ghcr}},
+		{"NJU has no docker.io", "nju-ghcr", "", hub, "", []string{"docker.1ms.run/library/nginx:1", hub}},
+		{"docker.io-only mirror has no ghcr", "ratdev", "", ghcr, "", []string{"ghcr.nju.edu.cn/o/img:1", ghcr}},
+		{"custom address is normalized", "custom", "https://mirror.example.com", hub, "mirror.example.com/library/nginx:1", []string{hub}},
+		{"direct keeps mirrors as fallback", "direct", "", hub, hub, []string{"m.daocloud.io/docker.io/library/nginx:1"}},
+		{"unknown registry", "docker-1ms", "", other, "", []string{other}},
 	}
-
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := DockerFallbackPrefixes(tc.key, tc.cfg)
-			if len(got) != len(tc.want) {
-				t.Fatalf("len = %d, want %d: %v", len(got), len(tc.want), got)
+			selected, others := DockerPullRefs(tc.image, Config{DockerMirror: tc.key, CustomDockerMirror: tc.custom})
+			if selected != tc.selected {
+				t.Errorf("selected = %q, want %q", selected, tc.selected)
 			}
-			for i := range tc.want {
-				if got[i] != tc.want[i] {
-					t.Fatalf("chain[%d] = %q, want %q (full chain: %v)", i, got[i], tc.want[i], got)
+			for _, want := range tc.contains {
+				if !slices.Contains(others, want) {
+					t.Errorf("others %v lack %q", others, want)
 				}
 			}
-
-			// No prefix may appear twice in any chain.
-			seen := map[string]int{}
-			for _, p := range got {
-				seen[p]++
+			all := append([]string{selected}, others...)
+			slices.Sort(all)
+			if len(slices.Compact(slices.Clone(all))) != len(all) {
+				t.Errorf("duplicates in %v", all)
 			}
-			for p, n := range seen {
-				if n != 1 {
-					t.Errorf("prefix %q appears %d times in %v", p, n, got)
-				}
-			}
-			// The direct pull is always present exactly once...
-			if seen[""] != 1 {
-				t.Errorf("direct pull appears %d times in %v, want exactly 1", seen[""], got)
-			}
-			// ...and for non-direct selections it is the LAST resort.
-			if tc.key != "direct" && got[len(got)-1] != "" {
-				t.Errorf("direct pull is not last in %v", got)
+			if tc.image == ghcr && slices.Contains(all, "hub.rat.dev/o/img:1") {
+				t.Errorf("ghcr image offered to a docker.io-only mirror: %v", all)
 			}
 		})
+	}
+}
+
+func TestGitHubDownloadURLs(t *testing.T) {
+	const theirs = "https://github.com/someone/app/releases/download/a/a.fpk"
+	if got := GitHubDownloadURLs(Config{Mirror: "ghfast"}, theirs); got[0] != "https://ghfast.top/"+theirs || got[len(got)-1] != theirs {
+		t.Errorf("selected first, upstream last: %v", got)
+	}
+	if got := GitHubDownloadURLs(Config{Mirror: "direct"}, theirs); got[0] != theirs {
+		t.Errorf("direct: %v", got)
+	}
+	if got := GitHubDownloadURLs(Config{Mirror: "custom", CustomGitHubMirror: "proxy.example.com"}, theirs); got[0] != "https://proxy.example.com/"+theirs {
+		t.Errorf("custom: %v", got)
+	}
+}
+
+func TestRetiredMirrorFallsBackToDefault(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"mirror":"conversun","docker_mirror":"nju-ghcr"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := NewManager(dir).LoadConfig()
+	if err != nil || cfg.Mirror != DefaultMirror || cfg.DockerMirror != "nju-ghcr" {
+		t.Fatalf("got %+v, %v", cfg, err)
 	}
 }

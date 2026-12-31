@@ -100,3 +100,19 @@ func TestScanInstalledSkipsMissingManifest(t *testing.T) {
 		t.Fatalf("ScanInstalled = %+v, want only ours", apps)
 	}
 }
+
+func TestScanInstalledIncludesNamedThirdPartyApps(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"listed", "unlisted"} {
+		if err := os.MkdirAll(filepath.Join(dir, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name, "manifest"), []byte("appname="+name+"\nversion=1\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apps, err := ScanInstalled(dir, "listed")
+	if err != nil || len(apps) != 1 || apps[0].AppName != "listed" {
+		t.Fatalf("got %+v, %v", apps, err)
+	}
+}

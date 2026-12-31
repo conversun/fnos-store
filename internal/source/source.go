@@ -23,6 +23,14 @@ type RemoteApp struct {
 	Category        string
 	Source          string
 	PostInstallNote string
+
+	// The fields below are set for apps published by other authors.
+	ThirdParty bool
+	SourceURL  string
+	// LinkOnly marks a listing with no package the store can identify.
+	LinkOnly bool
+	SHA256   string
+	Size     int64
 }
 
 // Source provides access to a remote app catalog.

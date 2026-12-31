@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -119,7 +120,9 @@ func ParseManifest(path string) (*Manifest, error) {
 	return m, nil
 }
 
-func ScanInstalled(appsDir string) ([]Manifest, error) {
+// ScanInstalled reads the manifests of installed apps the store manages: our
+// own packages plus the named third-party ones.
+func ScanInstalled(appsDir string, thirdParty ...string) ([]Manifest, error) {
 	entries, err := os.ReadDir(appsDir)
 	if err != nil {
 		return nil, fmt.Errorf("read apps dir %q: %w", appsDir, err)
@@ -145,7 +148,7 @@ func ScanInstalled(appsDir string) ([]Manifest, error) {
 			continue
 		}
 
-		if m.Distributor != conversunDistributorTag {
+		if m.Distributor != conversunDistributorTag && !slices.Contains(thirdParty, m.AppName) {
 			continue
 		}
 

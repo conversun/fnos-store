@@ -3,7 +3,6 @@ package api
 import (
 	"fmt"
 	"net/http"
-	"time"
 
 	"fnos-store/internal/config"
 	"fnos-store/internal/core"
@@ -74,6 +73,9 @@ func (s *Server) handleListApps(w http.ResponseWriter, r *http.Request) {
 			Category:            app.Category,
 			PostInstallNote:     app.PostInstallNote,
 			HalfRegistered:      halfRegistered,
+			ThirdParty:          app.ThirdParty,
+			SourceURL:           app.SourceURL,
+			LinkOnly:            app.LinkOnly,
 		})
 	}
 
@@ -150,10 +152,9 @@ func (s *Server) handleDownloadFpk(w http.ResponseWriter, r *http.Request) {
 	}
 
 	cfg := s.configMgr.Get()
-	prefix := config.GitHubMirrorPrefix(cfg.Mirror, cfg)
 	// The same link can point at a different revision or mirror after a refresh.
 	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, prefix+found.DownloadURL, http.StatusFound)
+	http.Redirect(w, r, config.GitHubDownloadURLs(cfg, found.DownloadURL)[0], http.StatusFound)
 }
 
 func (s *Server) handleReloadApps(w http.ResponseWriter, r *http.Request) {
@@ -191,20 +192,10 @@ func (s *Server) handleReloadApps(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	localApps, _ := core.ScanInstalled(s.appsDir)
-	var installedTags map[string]string
-	if s.cacheStore != nil {
-		installedTags = s.cacheStore.InstalledTags()
-	}
-
-	now := time.Now()
-	s.mu.Lock()
-	s.registry.Merge(localApps, remoteApps, installedTags)
-	s.lastCheck = now
-	s.mu.Unlock()
-
-	if s.cacheStore != nil {
-		s.cacheStore.SetLastCheckAt(now)
+	_ = s.refreshRecommended(r.Context())
+	if err := s.mergeCatalog(remoteApps); err != nil {
+		_ = stream.sendError(err.Error())
+		return
 	}
 	s.refreshRuntimeStatus()
 

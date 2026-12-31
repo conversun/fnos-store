@@ -34,6 +34,11 @@ type appResponse struct {
 	// HalfRegistered marks an installed-by-scan app the daemon no longer knows
 	// (#312): uninstall dead-ends with 10300 and the card offers 清理残留 instead.
 	HalfRegistered bool `json:"half_registered,omitempty"`
+	// ThirdParty apps are published by other authors and installed from their
+	// own releases. LinkOnly entries have no package the store can install.
+	ThirdParty bool   `json:"third_party,omitempty"`
+	SourceURL  string `json:"source_url,omitempty"`
+	LinkOnly   bool   `json:"link_only,omitempty"`
 }
 
 type cleanupResponse struct {

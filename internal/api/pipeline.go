@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +10,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -77,35 +77,7 @@ func (p *installPipeline) downloadFpk(ctx context.Context, stream *sseStream, ap
 	startTime := time.Now()
 	var lastSend time.Time
 
-	var cfg config.Config
-	if p.configMgr != nil {
-		cfg = p.configMgr.Get()
-	} else {
-		cfg = config.Config{Mirror: config.DefaultMirror, DockerMirror: config.DefaultDockerMirror}
-	}
-
-	dockerPrefix := config.DockerMirrorPrefix(cfg.DockerMirror, cfg)
-	if dockerPrefix != "" {
-		os.Setenv("DOCKER_MIRROR", dockerPrefix)
-	} else {
-		os.Unsetenv("DOCKER_MIRROR")
-	}
-
-	prefixes := config.GitHubFallbackPrefixes(cfg.Mirror, cfg)
-	downloadURLs := make([]string, 0, len(prefixes))
-	for _, prefix := range prefixes {
-		if prefix != "" {
-			downloadURLs = append(downloadURLs, prefix+app.DownloadURL)
-		} else {
-			downloadURLs = append(downloadURLs, app.DownloadURL)
-		}
-	}
-
-	fpkPath, err := p.downloads.Download(ctx, core.DownloadRequest{
-		URLs:     downloadURLs,
-		FileName: fileName,
-		AppName:  app.AppName,
-	}, func(downloaded, total int64) {
+	fpkPath, err := p.downloads.Download(ctx, p.downloadRequest(app, fileName), func(downloaded, total int64) {
 		if total <= 0 {
 			return
 		}
@@ -698,35 +670,26 @@ func (p *installPipeline) dockerPull(ctx context.Context, stream *sseStream, fpk
 		return nil // no compose file — not a docker app
 	}
 
-	mirror := os.Getenv("DOCKER_MIRROR")
-	pullCfg := config.Config{DockerMirror: config.DefaultDockerMirror}
-	if p.configMgr != nil {
-		pullCfg = p.configMgr.Get()
-	}
-
-	images := parseDockerImages(string(data), app, mirror)
+	images := parseDockerImages(string(data), app)
 	if len(images) == 0 {
 		return nil // no images found — not a docker app
 	}
 
-	if _, err := exec.LookPath("docker"); err != nil {
+	engine := newDockerEngine(dockerSocket)
+	if !engine.available() {
 		fmt.Fprintf(os.Stderr, "dockerPull: docker not found, skipping pre-pull\n")
 		return nil
 	}
 
-	for i, composeRef := range images {
-		msg := fmt.Sprintf("正在拉取 Docker 镜像 (%d/%d)...", i+1, len(images))
-		if len(images) == 1 {
-			msg = "正在拉取 Docker 镜像..."
+	cfg := p.mirrorConfig()
+	for i, image := range images {
+		msg := "正在拉取 Docker 镜像..."
+		if len(images) > 1 {
+			msg = fmt.Sprintf("正在拉取 Docker 镜像 (%d/%d)...", i+1, len(images))
 		}
 		_ = stream.sendProgress(progressPayload{Step: "pulling", Progress: 0, Message: msg})
-
-		pullRef, err := p.pullImageWithFallback(ctx, stream, dockerPullCandidates(composeRef, pullCfg), msg)
-		if err != nil {
+		if err := pullImage(ctx, engine, stream, image, cfg, msg); err != nil {
 			return err
-		}
-		if pullRef != composeRef {
-			_ = exec.CommandContext(ctx, "docker", "tag", pullRef, composeRef).Run()
 		}
 	}
 
@@ -734,102 +697,27 @@ func (p *installPipeline) dockerPull(ctx context.Context, stream *sseStream, fpk
 	return nil
 }
 
-func (p *installPipeline) pullSingleImage(ctx context.Context, stream *sseStream, image, message string) (string, error) {
-	cmd := exec.CommandContext(ctx, "docker", "pull", image)
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return "", fmt.Errorf("Docker 镜像拉取失败: %w", err)
-	}
-	cmd.Stderr = cmd.Stdout
-
-	if err := cmd.Start(); err != nil {
-		return "", fmt.Errorf("Docker 镜像拉取失败: %w", err)
-	}
-
-	var totalLayers, completedLayers int
-	var lastErrLine string
-	scanner := bufio.NewScanner(stdout)
-	for scanner.Scan() {
-		line := scanner.Text()
-		switch {
-		case strings.Contains(line, "Pulling fs layer"), strings.Contains(line, "Waiting"):
-			totalLayers++
-		case strings.Contains(line, "Already exists"):
-			totalLayers++
-			completedLayers++
-		case strings.Contains(line, "Pull complete"), strings.Contains(line, "Digest:"),
-			strings.Contains(line, "Status:"), strings.Contains(line, "Downloading"),
-			strings.Contains(line, "Extracting"), strings.Contains(line, "Verifying"):
-			completedLayers++
-		default:
-			if trimmed := strings.TrimSpace(line); trimmed != "" {
-				lastErrLine = trimmed
-			}
-		}
-		if totalLayers > 0 {
-			pct := completedLayers * 100 / totalLayers
-			if pct > 99 {
-				pct = 99
-			}
-			_ = stream.sendProgress(progressPayload{Step: "pulling", Progress: pct, Message: message})
-		}
-	}
-
-	if err := cmd.Wait(); err != nil {
-		// Keep the raw wait error alongside the parsed line: the fallback
-		// predicate needs "signal: killed" / "context canceled" even when a
-		// progress line was the last thing scanned.
-		detail := err.Error()
-		if lastErrLine != "" {
-			detail = lastErrLine + ": " + err.Error()
-		}
-		return detail, fmt.Errorf("Docker 镜像拉取失败: %s", detail)
-	}
-
-	return "", nil
-}
-
-func parseDockerImages(content string, app core.AppInfo, mirror string) []string {
-	version := app.FpkVersion
-
+// parseDockerImages returns the image refs exactly as the fnOS daemon will
+// resolve them. The daemon runs compose without DOCKER_MIRROR, so the prefix
+// is empty there and must be empty here too.
+func parseDockerImages(content string, app core.AppInfo) []string {
 	var images []string
-	for _, line := range strings.Split(content, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if !strings.HasPrefix(trimmed, "image:") {
+	for line := range strings.SplitSeq(content, "\n") {
+		image, ok := strings.CutPrefix(strings.TrimSpace(line), "image:")
+		if !ok {
 			continue
 		}
-		image := strings.TrimSpace(strings.TrimPrefix(trimmed, "image:"))
-		if image == "" {
+		image, _, _ = strings.Cut(image, " #")
+		image = strings.Trim(strings.TrimSpace(image), `"'`)
+		image = strings.ReplaceAll(image, "${DOCKER_MIRROR}", "")
+		image = strings.ReplaceAll(image, "${VERSION}", app.FpkVersion)
+		// Anything still variable is only known to the package's own scripts.
+		if image == "" || strings.Contains(image, "$") || slices.Contains(images, image) {
 			continue
 		}
-
-		image = strings.ReplaceAll(image, "${DOCKER_MIRROR}", mirror)
-		image = strings.ReplaceAll(image, "${VERSION}", version)
-
 		images = append(images, image)
 	}
 	return images
-}
-
-func normalizeImageForPull(image, mirror string, multiRegistry bool) string {
-	if mirror == "" || multiRegistry {
-		return image
-	}
-	if !strings.HasPrefix(image, mirror) {
-		return image
-	}
-	afterMirror := image[len(mirror):]
-
-	if strings.HasPrefix(afterMirror, "docker.io/") {
-		return mirror + afterMirror[len("docker.io/"):]
-	}
-
-	idx := strings.IndexByte(afterMirror, '/')
-	if idx > 0 && strings.ContainsRune(afterMirror[:idx], '.') {
-		return afterMirror
-	}
-
-	return image
 }
 
 // installRoute names the channel a given operation installs/upgrades through.
@@ -1076,44 +964,43 @@ func (p *installPipeline) downloadFpkQuiet(ctx context.Context, app core.AppInfo
 		return "", errors.New("下载地址无效")
 	}
 
-	var cfg config.Config
-	if p.configMgr != nil {
-		cfg = p.configMgr.Get()
-	} else {
-		cfg = config.Config{Mirror: config.DefaultMirror, DockerMirror: config.DefaultDockerMirror}
-	}
-	prefixes := config.GitHubFallbackPrefixes(cfg.Mirror, cfg)
-	urls := make([]string, 0, len(prefixes))
-	for _, prefix := range prefixes {
-		urls = append(urls, prefix+app.DownloadURL)
-	}
+	return p.downloads.Download(ctx, p.downloadRequest(app, fileName), nil)
+}
 
-	return p.downloads.Download(ctx, core.DownloadRequest{
-		URLs:     urls,
-		FileName: fileName,
-		AppName:  app.AppName,
-	}, nil)
+func (p *installPipeline) mirrorConfig() config.Config {
+	if p.configMgr != nil {
+		return p.configMgr.Get()
+	}
+	return config.Config{Mirror: config.DefaultMirror, DockerMirror: config.DefaultDockerMirror}
+}
+
+func (p *installPipeline) downloadRequest(app core.AppInfo, fileName string) core.DownloadRequest {
+	return core.DownloadRequest{
+		URLs:      config.GitHubDownloadURLs(p.mirrorConfig(), app.DownloadURL),
+		DirectURL: app.DownloadURL,
+		FileName:  fileName,
+		AppName:   app.AppName,
+		SHA256:    app.SHA256,
+		Size:      app.Size,
+	}
 }
 
 // fetchWizard downloads an app's package and reads the install-time form it
 // declares, without installing anything.
 //
-// This does cost a download that the subsequent install repeats — Download()
-// has no cache check. That is acceptable here because it only runs for apps
-// that declare a wizard, and those packages are small: of the 18 wizard apps
-// in the catalogue 17 ship a fpk under 1 MB (they are docker apps whose images
-// are pulled separately), and only feigram is large at ~43 MB. Adding a cache
-// to the shared downloader for this one caller would risk serving a stale
-// package to every install path.
-//
-// Both the store's local copy and the daemon's staged copy are removed after
-// reading, so a wizard peek the user then cancels leaves nothing behind.
+// The install that follows downloads our own packages again: they are mostly
+// under 1 MB and the catalog has no digest that would prove a kept copy is
+// current. Third-party packages can exceed 100 MB and do carry a digest, so
+// theirs stays on disk for the install to verify and reuse; if the user
+// cancels, CleanupStaleTmpFiles removes it later.
 func (p *installPipeline) fetchWizard(ctx context.Context, app core.AppInfo) (*platform.AppWizard, error) {
 	fpkPath, err := p.downloadFpkQuiet(ctx, app)
 	if err != nil {
 		return nil, err
 	}
-	defer os.Remove(fpkPath)
+	if app.SHA256 == "" {
+		defer os.Remove(fpkPath)
+	}
 	return p.readStagedWizard(ctx, fpkPath)
 }
 

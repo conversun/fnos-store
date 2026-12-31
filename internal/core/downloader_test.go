@@ -5,12 +5,17 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -348,5 +353,65 @@ func TestDownloadMissingAssetKeepsRequestedURL(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
 		t.Errorf("download directory contains %v, read error %v", entries, err)
+	}
+}
+
+func TestDownloadMovesPastBadSources(t *testing.T) {
+	old := stallWindow
+	stallWindow = 100 * time.Millisecond
+	t.Cleanup(func() { stallWindow = old })
+
+	body := fpkBody(t)
+	sum := sha256.Sum256(body)
+	var directHits atomic.Int32
+	stalled := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "1000000")
+		w.Write([]byte("x"))
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer stalled.Close()
+	errorPage := serveBody(t, []byte("<html>rate limited</html>"))
+	tampered := serveBody(t, fpkWithManifest(t, "appname = evil\n"))
+	good := serveBody(t, body)
+	direct := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { directHits.Add(1) }))
+	defer direct.Close()
+
+	d := NewDownloader(t.TempDir())
+	req := DownloadRequest{
+		URLs:      []string{stalled.URL, errorPage.URL, tampered.URL, good.URL, direct.URL},
+		DirectURL: direct.URL, FileName: "x.fpk", AppName: "app", SHA256: hex.EncodeToString(sum[:]),
+	}
+	path, err := d.Download(context.Background(), req, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(path); !bytes.Equal(got, body) {
+		t.Error("the file does not match the published digest")
+	}
+	if directHits.Load() != 0 {
+		t.Error("the upstream was used although a mirror worked")
+	}
+
+	// A verified copy is reused without any network access.
+	good.Close()
+	if _, err := d.Download(context.Background(), req, nil); err != nil {
+		t.Errorf("verified file was not reused: %v", err)
+	}
+}
+
+func TestRankByProbe(t *testing.T) {
+	probe := func(ctx context.Context, s string) error {
+		switch s {
+		case "slow":
+			time.Sleep(30 * time.Millisecond)
+		case "bad":
+			return errors.New("denied")
+		}
+		return nil
+	}
+	got := RankByProbe(context.Background(), []string{"bad", "slow", "fast", "upstream"}, "upstream", probe)
+	if want := []string{"fast", "slow", "upstream", "bad"}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }

@@ -19,6 +19,7 @@ func (s *Server) handleGetAppDiagnostic(w http.ResponseWriter, r *http.Request) 
 	displayName := app
 	version := ""
 	appType := ""
+	sourceURL := ""
 	if info, ok := s.getRegistryApp(app); ok {
 		displayName = info.DisplayName
 		version = info.FpkVersion
@@ -26,6 +27,9 @@ func (s *Server) handleGetAppDiagnostic(w http.ResponseWriter, r *http.Request) 
 			version = info.LatestVersion
 		}
 		appType = info.AppType
+		if info.ThirdParty {
+			sourceURL = info.SourceURL
+		}
 	}
 
 	rawTail, _, _ := fetchAppLogTail(r.Context(), s.appsDir, app, 200, 0)
@@ -46,7 +50,7 @@ func (s *Server) handleGetAppDiagnostic(w http.ResponseWriter, r *http.Request) 
 		Timestamp:    time.Now().UTC().Format(time.RFC3339),
 	}
 
-	issueURL, err := diagnostics.BuildIssueURL(report)
+	issueURL, err := diagnostics.BuildIssueURL(report, sourceURL)
 	if err != nil {
 		issueURL = ""
 	}

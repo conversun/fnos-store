@@ -237,3 +237,27 @@ func TestReconcileInstalledFromDaemon(t *testing.T) {
 		t.Error("app unknown to the daemon must stay not-installed")
 	}
 }
+
+func TestMergeThirdPartyApps(t *testing.T) {
+	merge := func(installed string) AppInfo {
+		r := NewRegistry()
+		r.Merge([]Manifest{{AppName: "opencode-fnos", Version: installed}}, []source.RemoteApp{
+			{AppName: "opencode-fnos", Version: "2.6.7-2", FpkVersion: "2.6.7-2", ThirdParty: true},
+		}, nil)
+		app, _ := r.Get("opencode-fnos")
+		return app
+	}
+	if got := merge("2.6.7-1").Status; got != AppStatusUpdateAvailable {
+		t.Errorf("a new package revision is an update, got %s", got)
+	}
+	if got := merge("2.6.7-2").Status; got != AppStatusInstalledUpToDate {
+		t.Errorf("same version, got %s", got)
+	}
+
+	r := NewRegistry()
+	r.Merge([]Manifest{{AppName: "x"}}, []source.RemoteApp{{AppName: "x", ThirdParty: true, LinkOnly: true}}, nil)
+	r.ReconcileInstalled(map[string]string{"x": "1"})
+	if app, _ := r.Get("x"); app.Installed {
+		t.Error("a link-only listing has no installed state")
+	}
+}

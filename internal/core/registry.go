@@ -48,6 +48,11 @@ type AppInfo struct {
 	Status              AppStatus
 	HasRevisionUpdate   bool
 	PostInstallNote     string
+	ThirdParty          bool
+	SourceURL           string
+	LinkOnly            bool
+	SHA256              string
+	Size                int64
 }
 
 type Registry struct {
@@ -72,6 +77,13 @@ func (r *Registry) Merge(local []Manifest, remote []source.RemoteApp, installedT
 	result := make([]AppInfo, 0, len(remote))
 	for _, item := range remote {
 		localManifest, installed := localByName[item.AppName]
+		if item.LinkOnly {
+			// The name is a catalog slug, not an identity on this machine.
+			installed = false
+		} else if installed && item.ThirdParty && localManifest.FpkVersion == "" {
+			// Other authors put the package revision in version itself.
+			localManifest.FpkVersion = localManifest.Version
+		}
 		app := AppInfo{
 			AppName:         item.AppName,
 			DisplayName:     item.DisplayName,
@@ -93,6 +105,11 @@ func (r *Registry) Merge(local []Manifest, remote []source.RemoteApp, installedT
 			Category:        item.Category,
 			Status:          AppStatusNotInstalled,
 			PostInstallNote: item.PostInstallNote,
+			ThirdParty:      item.ThirdParty,
+			SourceURL:       item.SourceURL,
+			LinkOnly:        item.LinkOnly,
+			SHA256:          item.SHA256,
+			Size:            item.Size,
 		}
 
 		if ports := ParseServicePortSpec(app.ServicePortSpec); len(ports) > 0 {
@@ -196,7 +213,7 @@ func releaseTagPrefix(releaseTag string) (string, bool) {
 // lock they hold for Merge.
 func (r *Registry) ReconcileInstalled(daemon map[string]string) {
 	for i := range r.lastResult {
-		if r.lastResult[i].Installed {
+		if r.lastResult[i].Installed || r.lastResult[i].LinkOnly {
 			continue
 		}
 		ver, known := daemon[r.lastResult[i].AppName]

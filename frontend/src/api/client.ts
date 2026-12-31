@@ -24,6 +24,9 @@ export interface AppInfo {
   half_registered?: boolean;
   platform: string;
   release_url: string;
+  third_party?: boolean;
+  source_url?: string;
+  link_only?: boolean;
   download_available?: boolean;
   release_notes: string;
   status: string;
@@ -56,20 +59,6 @@ export interface AppsResponse {
   /** false on fnOS builds where an in-store update would destroy the app. */
   upgrade_allowed?: boolean;
   upgrade_blocked_reason?: string;
-}
-
-export interface RecommendedApp {
-  name: string;
-  display_name: string;
-  description: string;
-  source_url: string;
-  github_repo?: string;
-  latest_version?: string;
-  updated_at?: string;
-}
-
-export interface RecommendedAppsResponse {
-  apps: RecommendedApp[];
 }
 
 export interface CheckResponse {
@@ -116,14 +105,6 @@ export const fetchApps = async (): Promise<AppsResponse> => {
   const response = await fetch(apiUrl('/api/apps'));
   if (!response.ok) {
     throw new Error(`${t('加载应用失败')}: ${response.statusText}`);
-  }
-  return response.json();
-};
-
-export const fetchRecommended = async (): Promise<RecommendedAppsResponse> => {
-  const response = await fetch(apiUrl('/api/recommended'));
-  if (!response.ok) {
-    return { apps: [] };
   }
   return response.json();
 };
@@ -276,6 +257,7 @@ export const appDownloadUrl = (appname: string) => apiUrl(`/api/apps/${encodeURI
 // Older catalogs have no availability flag. Local-only entries have neither
 // a release nor an installable/update version.
 export function hasPackageDownload(app: AppInfo): boolean {
+  if (app.link_only) return false;
   if (app.download_available !== undefined) return app.download_available;
   return /^https?:\/\/[^/\s]+\/\S+/i.test(app.release_url)
     || ((!app.installed || app.has_update || !!app.update_ignored) && !!availableVersionLabel(app)?.trim());

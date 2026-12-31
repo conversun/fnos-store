@@ -113,7 +113,7 @@ test('root-mount-download-link-href', async ({ page }) => {
 
   // The href is built with apiUrl(), so at the root mount it must stay exactly
   // as it was before the fix.
-  await expect(dialog.getByRole('link', { name: '手动下载 FPK', exact: true })).toHaveAttribute(
+  await expect(dialog.getByRole('link', { name: '下载FPK', exact: true })).toHaveAttribute(
     'href',
     `/api/apps/${appname}/download`,
   );

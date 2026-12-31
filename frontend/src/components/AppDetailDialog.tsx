@@ -1,3 +1,4 @@
+import { AppIcon } from './AppIcon';
 import { InstallationType } from './InstallationType';
 import { ManualDownloadButton } from './ManualDownloadButton';
 import { LocalizedDialogContent as DialogContent } from './LocalizedDialogContent';
@@ -35,6 +36,7 @@ interface AppDetailDialogProps {
   app: AppInfo | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  trigger?: HTMLButtonElement;
   onInstall: (app: AppInfo) => void;
   onUpdate: (app: AppInfo) => void;
   upgradeAllowed?: boolean;
@@ -45,27 +47,21 @@ interface AppDetailDialogProps {
 }
 
 const DetailRow: React.FC<{ icon: React.ElementType; label: string; children: React.ReactNode }> = ({ icon: Icon, label, children }) => (
-  <div className="flex items-start gap-3 py-2.5">
+  <div className="flex items-start gap-2 py-2.5">
     <Icon className="h-4 w-4 mt-0.5 text-muted-foreground shrink-0" />
-    <div className="flex-1 min-w-0">
-      <p className="text-xs text-muted-foreground mb-0.5">{label}</p>
-      <div className="text-sm text-foreground">{children}</div>
-    </div>
+    <p className="w-24 shrink-0 text-xs leading-5 text-muted-foreground">{label}</p>
+    <div className="min-w-0 flex-1 text-sm text-foreground">{children}</div>
   </div>
 );
 
-const AppDetailDialog: React.FC<AppDetailDialogProps> = ({ app, open, onOpenChange, onInstall, onUpdate, upgradeAllowed = true, onIgnoreUpdate, onUnignoreUpdate, onUninstall, operation }) => {
+const AppDetailDialog: React.FC<AppDetailDialogProps> = ({ app, open, onOpenChange, trigger, onInstall, onUpdate, upgradeAllowed = true, onIgnoreUpdate, onUnignoreUpdate, onUninstall, operation }) => {
   const locale = useLocale();
-  const iconUrl = app?.icon_url;
-  const [iconState, setIconState] = React.useState({ url: iconUrl, failed: false });
-  if (iconState.url !== iconUrl) {
-    setIconState({ url: iconUrl, failed: false });
-  }
-
-  if (!app) return null;
+  if (!app || app.link_only) return null;
 
   const isInstalled = app.installed;
   const canUpdate = isInstalled && app.has_update;
+  const version = isInstalled ? installedVersionLabel(app) : app.latest_version;
+  const nextVersion = canUpdate && availableVersionLabel(app);
 
   const getStatusColor = (status: string) => {
     switch (status) {
@@ -100,34 +96,29 @@ const AppDetailDialog: React.FC<AppDetailDialogProps> = ({ app, open, onOpenChan
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-md">
+      <DialogContent
+        className="flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] flex-col rounded-2xl p-5 sm:max-w-md sm:rounded-2xl sm:p-6"
+        onCloseAutoFocus={event => {
+          event.preventDefault();
+          if (!document.querySelector('[aria-modal="true"], [role="dialog"], [role="alertdialog"]')) {
+            trigger?.focus({ preventScroll: true });
+          }
+        }}
+      >
         <DialogHeader>
-          <div className="flex items-center gap-3">
-            {iconUrl && !iconState.failed ? (
-              <img
-                key={iconUrl}
-                src={iconUrl}
-                alt={app.display_name}
-                loading="lazy"
-                decoding="async"
-                onError={() => setIconState({ url: iconUrl, failed: true })}
-                className="w-12 h-12 rounded-xl object-cover bg-background dark:bg-muted/60 dark:ring-1 dark:ring-border/50 shrink-0"
-              />
-            ) : (
-              <div className="w-12 h-12 bg-muted/60 rounded-xl flex items-center justify-center text-muted-foreground shrink-0">
-                <Package className="h-6 w-6 opacity-40" />
-              </div>
-            )}
+          <div className="flex items-center gap-3 pr-6 text-left">
+            <AppIcon app={app} />
             <div className="flex-1 min-w-0">
-              <DialogTitle className="text-base">{app.display_name}</DialogTitle>
-              <div className="flex items-center gap-2 mt-1">
+              <DialogTitle className="text-base [overflow-wrap:anywhere]">{app.display_name}</DialogTitle>
+              <div className="mt-1 flex flex-wrap items-center gap-2">
+                {app.third_party && <Badge variant="secondary" className="font-normal">{t('第三方')}</Badge>}
                 {isInstalled ? (
                   <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                     <Circle className={`h-2 w-2 ${getStatusColor(app.status)}`} />
                     <span>{getStatusText(app.status)}</span>
                   </div>
                 ) : (
-                  <span className="text-xs text-muted-foreground/50">{t('未安装')}</span>
+                  <span className="text-xs text-muted-foreground">{t('未安装')}</span>
                 )}
                 {canUpdate && (
                   <Badge variant="secondary" className="bg-primary/10 text-primary border-0 font-medium px-1.5 h-5 text-[11px] rounded-full">
@@ -160,20 +151,20 @@ const AppDetailDialog: React.FC<AppDetailDialogProps> = ({ app, open, onOpenChan
               <InstallationType appType={app.app_type} />
             </DetailRow>
           )}
-          <DetailRow icon={Tag} label={t('版本')}>
-            <div className="flex items-center gap-2 flex-wrap">
-              <span>{isInstalled ? `v${installedVersionLabel(app)}` : `v${app.latest_version}`}</span>
-              {canUpdate && (
-                <>
-                  <span className="text-muted-foreground">→</span>
-                  <span className="text-primary font-medium">v{availableVersionLabel(app)}</span>
-                </>
-              )}
-              {!isInstalled && (
-                <span className="text-muted-foreground text-xs">{t('(最新)')}</span>
-              )}
-            </div>
-          </DetailRow>
+          {(version || nextVersion) && (
+            <DetailRow icon={Tag} label={t('版本')}>
+              <div className="flex flex-wrap items-center gap-2">
+                {version && <span>v{version}</span>}
+                {nextVersion && (
+                  <>
+                    {version && <span className="text-muted-foreground">→</span>}
+                    <span className="font-medium text-primary">v{nextVersion}</span>
+                  </>
+                )}
+                {!isInstalled && <span className="text-xs text-muted-foreground">{t('(最新)')}</span>}
+              </div>
+            </DetailRow>
+          )}
 
           {app.service_port ? (
             <DetailRow icon={Network} label={t('服务端口')}>
@@ -181,13 +172,17 @@ const AppDetailDialog: React.FC<AppDetailDialogProps> = ({ app, open, onOpenChan
             </DetailRow>
           ) : null}
 
-          <DetailRow icon={Cpu} label={t('支持平台')}>
-            {app.platform || '-'}
-          </DetailRow>
+          {app.platform && (
+            <DetailRow icon={Cpu} label={t('支持平台')}>
+              {app.platform}
+            </DetailRow>
+          )}
 
-          <DetailRow icon={Clock} label={t('最近更新')}>
-            {formatDate(app.updated_at)}
-          </DetailRow>
+          {app.updated_at && (
+            <DetailRow icon={Clock} label={t('最近更新')}>
+              {formatDate(app.updated_at)}
+            </DetailRow>
+          )}
 
           {app.homepage && (
             <DetailRow icon={Globe} label={t('官网')}>
@@ -203,7 +198,14 @@ const AppDetailDialog: React.FC<AppDetailDialogProps> = ({ app, open, onOpenChan
             </DetailRow>
           )}
 
-          {app.release_url && (
+          {app.third_party && app.source_url && /^https?:\/\//i.test(app.source_url) && (
+            <DetailRow icon={ExternalLink} label={t('查看来源')}>
+              <a href={app.source_url} target="_blank" rel="noopener noreferrer" className="break-all text-primary hover:underline">
+                {app.source_url.replace(/^https?:\/\//, '')}
+              </a>
+            </DetailRow>
+          )}
+          {app.release_url && app.release_url !== app.source_url && (
             <DetailRow icon={Tag} label={t('发布页')}>
               <a
                 href={app.release_url}
@@ -257,7 +259,7 @@ const AppDetailDialog: React.FC<AppDetailDialogProps> = ({ app, open, onOpenChan
         </div>
         <Separator className="has-[+div:empty]:hidden" />
         <div className="flex flex-wrap items-center justify-end gap-2 empty:hidden">
-          {hasPackageDownload(app) && <ManualDownloadButton appname={app.appname} className="flex-1" />}
+          {hasPackageDownload(app) && <ManualDownloadButton appname={app.appname} className="mr-auto h-9 text-sm" />}
           {operation ? (
             <Button size="sm" disabled className="rounded-full px-4">
               <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
@@ -267,7 +269,7 @@ const AppDetailDialog: React.FC<AppDetailDialogProps> = ({ app, open, onOpenChan
             <Button
               size="sm"
               onClick={() => { onOpenChange(false); onInstall(app); }}
-              className="flex-1 rounded-full"
+              className="h-9 rounded-full px-5 text-sm"
             >
               <PackagePlus data-icon="inline-start" aria-hidden />
               {t('安装')}
@@ -278,7 +280,7 @@ const AppDetailDialog: React.FC<AppDetailDialogProps> = ({ app, open, onOpenChan
               disabled={!upgradeAllowed}
               title={upgradeAllowed ? undefined : t('当前 fnOS 版本的更新通道会删除应用数据，请在系统应用中心手动安装 fpk')}
               onClick={() => { onOpenChange(false); onUpdate(app); }}
-              className="flex-1 rounded-full"
+              className="h-9 rounded-full px-5 text-sm"
             >
               <RefreshCw data-icon="inline-start" aria-hidden />
               {upgradeAllowed ? t('更新') : t('需手动更新')}

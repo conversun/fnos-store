@@ -4,6 +4,8 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -20,7 +23,22 @@ type DownloadRequest struct {
 	URLs     []string
 	FileName string
 	AppName  string
+	// DirectURL is the upstream entry in URLs. Working mirrors go before it.
+	DirectURL string
+	// SHA256 is the expected digest, when the catalog knows it. A verified
+	// file already on disk is reused.
+	SHA256 string
+	Size   int64
 }
+
+// A transfer below stallMinBytes per stallWindow is dead for practical
+// purposes; move on to the next source instead of hanging on it.
+const stallMinBytes = 64 * 1024
+
+var (
+	stallWindow = 30 * time.Second
+	errStalled  = errors.New("下载停滞")
+)
 
 type Downloader struct {
 	httpClient  *http.Client
@@ -46,13 +64,16 @@ func NewDownloader(downloadDir string) *Downloader {
 	}
 }
 
+// staleFpkAge bounds how long a finished package may wait for its install.
+const staleFpkAge = 24 * time.Hour
+
 // staleTmpAge is how old a temp file must be before cleanup may reap it. A
 // younger file may belong to an in-flight download — deleting it out from
 // under os.Rename was conversun/fnos-apps#245.
 const staleTmpAge = time.Hour
 
-// CleanupStaleTmpFiles reaps ABANDONED download temp files (older than
-// staleTmpAge). It is safe to run while a download is in flight.
+// CleanupStaleTmpFiles reaps ABANDONED downloads: temp files older than
+// staleTmpAge and finished packages older than staleFpkAge. It is safe to run while a download is in flight.
 func (d *Downloader) CleanupStaleTmpFiles() error {
 	entries, err := os.ReadDir(d.downloadDir)
 	if err != nil {
@@ -66,14 +87,19 @@ func (d *Downloader) CleanupStaleTmpFiles() error {
 		if entry.IsDir() {
 			continue
 		}
-		if !strings.HasSuffix(entry.Name(), ".fpk.tmp") {
+		maxAge := staleTmpAge
+		switch {
+		case strings.HasSuffix(entry.Name(), ".fpk.tmp"):
+		case strings.HasSuffix(entry.Name(), ".fpk"):
+			maxAge = staleFpkAge
+		default:
 			continue
 		}
 		info, err := entry.Info()
 		if err != nil {
 			continue
 		}
-		if time.Since(info.ModTime()) < staleTmpAge {
+		if time.Since(info.ModTime()) < maxAge {
 			continue
 		}
 		_ = os.Remove(filepath.Join(d.downloadDir, entry.Name()))
@@ -90,12 +116,20 @@ func (d *Downloader) Download(ctx context.Context, req DownloadRequest, progress
 		return "", fmt.Errorf("create download dir: %w", err)
 	}
 
-	if err := checkTmpSpace(d.tmpDir); err != nil {
-		return "", err
-	}
+	_ = d.CleanupStaleTmpFiles()
 
 	prefixedName := req.AppName + "-" + req.FileName
 	finalPath := filepath.Join(d.downloadDir, prefixedName)
+	if req.SHA256 != "" && verifySHA256(ctx, finalPath, req.SHA256) == nil {
+		return finalPath, nil
+	}
+
+	if err := checkSpace(d.tmpDir, 0); err != nil {
+		return "", err
+	}
+	if err := checkSpace(d.downloadDir, req.Size); err != nil {
+		return "", err
+	}
 
 	urls := req.URLs
 
@@ -104,10 +138,16 @@ func (d *Downloader) Download(ctx context.Context, req DownloadRequest, progress
 	}
 
 	var lastErr error
-	for _, url := range urls {
+	for i := 0; i < len(urls); i++ {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
+		// The chosen source goes first unprobed. Only when it fails is it
+		// worth asking the others which of them can serve this very file.
+		if i == 1 && len(urls) > 2 {
+			urls = append(urls[:1:1], RankByProbe(ctx, urls[1:], req.DirectURL, d.probeFpk)...)
+		}
+		url := urls[i]
 
 		// A unique temp file per attempt: the deterministic finalPath+".tmp"
 		// let any second actor (OS /tmp reaper, stale cleanup, retry) delete
@@ -123,7 +163,11 @@ func (d *Downloader) Download(ctx context.Context, req DownloadRequest, progress
 			return "", fmt.Errorf("close temp file: %w", err)
 		}
 
-		if err := d.downloadFromURL(ctx, url, tmpPath, progress); err != nil {
+		err = d.downloadFromURL(ctx, url, tmpPath, progress)
+		if err == nil && req.SHA256 != "" {
+			err = verifySHA256(ctx, tmpPath, req.SHA256)
+		}
+		if err != nil {
 			lastErr = err
 			_ = os.Remove(tmpPath)
 			continue
@@ -144,7 +188,70 @@ func (d *Downloader) Download(ctx context.Context, req DownloadRequest, progress
 	return "", lastErr
 }
 
-func (d *Downloader) downloadFromURL(ctx context.Context, url, dstPath string, progress func(downloaded, total int64)) error {
+// probeFpk checks that url serves the start of a package, not an error page.
+func (d *Downloader) probeFpk(ctx context.Context, url string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Range", "bytes=0-65535")
+	resp, err := d.httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
+		return fmt.Errorf("probe %q: %s", url, resp.Status)
+	}
+	head, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+	if err != nil {
+		return err
+	}
+	if len(head) < 2 || head[0] != 0x1f || head[1] != 0x8b {
+		return fmt.Errorf("probe %q: not a gzip file", url)
+	}
+	return nil
+}
+
+// watchStall cancels the transfer when too little arrives within a window.
+func watchStall(ctx context.Context, window time.Duration, received *atomic.Int64, cancel context.CancelCauseFunc) {
+	ticker := time.NewTicker(window)
+	defer ticker.Stop()
+	var before int64
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			now := received.Load()
+			if now-before < stallMinBytes {
+				cancel(errStalled)
+				return
+			}
+			before = now
+		}
+	}
+}
+
+func verifySHA256(ctx context.Context, path, want string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, validationReader{ctx, f}); err != nil {
+		return err
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); !strings.EqualFold(got, want) {
+		return fmt.Errorf("安装包校验失败：内容与发布者的文件不一致（SHA-256 %s）", got)
+	}
+	return nil
+}
+
+func (d *Downloader) downloadFromURL(parent context.Context, url, dstPath string, progress func(downloaded, total int64)) error {
+	ctx, cancel := context.WithCancelCause(parent)
+	defer cancel(nil)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
@@ -169,6 +276,9 @@ func (d *Downloader) downloadFromURL(ctx context.Context, url, dstPath string, p
 	}
 	defer f.Close()
 
+	var received atomic.Int64
+	go watchStall(ctx, stallWindow, &received, cancel)
+
 	total := resp.ContentLength
 	buf := make([]byte, 128*1024)
 	var downloaded int64
@@ -179,6 +289,7 @@ func (d *Downloader) downloadFromURL(ctx context.Context, url, dstPath string, p
 				return err
 			}
 			downloaded += int64(n)
+			received.Store(downloaded)
 			if progress != nil {
 				progress(downloaded, total)
 			}
@@ -187,15 +298,20 @@ func (d *Downloader) downloadFromURL(ctx context.Context, url, dstPath string, p
 			if errors.Is(readErr, io.EOF) {
 				break
 			}
+			if errors.Is(context.Cause(ctx), errStalled) {
+				return fmt.Errorf("download %q: %w", url, errStalled)
+			}
 			return readErr
 		}
 	}
+	// The watchdog only covers the transfer, not the checks below.
+	cancel(nil)
 
 	if err := f.Sync(); err != nil {
 		return err
 	}
 
-	return validateFpk(ctx, dstPath)
+	return validateFpk(parent, dstPath)
 }
 
 type validationReader struct {
@@ -258,16 +374,16 @@ func validateFpk(ctx context.Context, path string) error {
 	return nil
 }
 
-func checkTmpSpace(tmpDir string) error {
+func checkSpace(dir string, extra int64) error {
 	var stat syscall.Statfs_t
-	if err := syscall.Statfs(tmpDir, &stat); err != nil {
-		return fmt.Errorf("statfs %q: %w", tmpDir, err)
+	if err := syscall.Statfs(dir, &stat); err != nil {
+		return fmt.Errorf("statfs %q: %w", dir, err)
 	}
 
 	available := stat.Bavail * uint64(stat.Bsize)
-	const minRequired = 64 * 1024 * 1024
-	if available < minRequired {
-		return fmt.Errorf("insufficient free space in %s: %d bytes available", tmpDir, available)
+	required := uint64(64*1024*1024) + uint64(max(extra, 0))
+	if available < required {
+		return fmt.Errorf("insufficient free space in %s: %d bytes available, %d required", dir, available, required)
 	}
 	return nil
 }
