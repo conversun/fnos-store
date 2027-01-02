@@ -56,6 +56,8 @@ const (
 const (
 	daemonStatusRunning = 1
 	daemonStatusSuccess = 2
+	daemonStatusFailed  = 3
+	daemonStatusError   = -1
 	// daemonStatusUnknownTask is what /rpc/v1/common/status answers for a taskId
 	// the daemon does not know: code 0 (so not an error envelope) with status 5.
 	// Measured on 1.2.0505. A task the daemon has reaped and a task lost to a
@@ -128,7 +130,7 @@ func daemonCall(ctx context.Context, path string, body any, out any) error {
 	case daemonCodePackageConfirmation:
 		return ErrPackageConfirmationRequired
 	default:
-		return &DaemonError{Path: path, Code: env.Code, Msg: redactPackageFingerprint(env.Msg)}
+		return &DaemonError{Path: path, Code: env.Code, Msg: redactPackageFingerprint(env.Msg), data: env.Data}
 	}
 	if out != nil && len(env.Data) > 0 {
 		if err := json.Unmarshal(env.Data, out); err != nil {
@@ -156,6 +158,10 @@ type DaemonError struct {
 	Path string
 	Code int
 	Msg  string
+
+	// data is the payload sent alongside the code. A failed task reports its
+	// terminal status and script output here.
+	data json.RawMessage
 }
 
 func (e *DaemonError) Error() string {
@@ -736,6 +742,9 @@ func (a *LinuxAppCenter) waitTask(ctx context.Context, taskID, what string, veri
 			if errors.Is(err, ErrPackageConfirmationRequired) {
 				return err
 			}
+			if failure := failedTaskError(err, what); failure != nil {
+				return failure
+			}
 			if ctx.Err() != nil {
 				return fmt.Errorf("%w: %s过程中断开了与 app center 的连接", ErrTaskOutcomeUnknown, what)
 			}
@@ -806,6 +815,43 @@ func (a *LinuxAppCenter) waitTask(ctx context.Context, taskID, what string, veri
 		}
 	}
 	return fmt.Errorf("%w: %s超过 15 分钟仍未结束", ErrTaskOutcomeUnknown, what)
+}
+
+// failedTaskError recognises a task the daemon reports as failed through an
+// error envelope, e.g. an install hook exiting non-zero on fnOS 1.2.1202:
+//
+//	{"code":10237,"msg":"","data":{"status":3,"outputText":"..."}}
+//
+// The daemon drops the task about 30 seconds later and answers status 5, so
+// treating this as an unreadable poll loses the reason and reports an unknown
+// outcome instead. It returns nil when err is not a terminal task failure.
+func failedTaskError(err error, what string) error {
+	var de *DaemonError
+	if !errors.As(err, &de) || len(de.data) == 0 {
+		return nil
+	}
+	var st taskStatus
+	if json.Unmarshal(de.data, &st) != nil {
+		return nil
+	}
+	if st.Status != daemonStatusFailed && st.Status != daemonStatusError {
+		return nil
+	}
+	for _, detail := range []string{st.OutputText, st.Message, de.Msg, taskFailureHints[de.Code]} {
+		if detail = strings.TrimSpace(detail); detail != "" {
+			return fmt.Errorf("%s失败: %s（app center 错误码 %d）", what, redactPackageFingerprint(detail), de.Code)
+		}
+	}
+	return fmt.Errorf("%s失败: app center 错误码 %d", what, de.Code)
+}
+
+// taskFailureHints explains failures the daemon reports without any text. Each
+// meaning was read from trim_app_center's own error log on fnOS 1.2.1202.
+var taskFailureHints = map[int]string{
+	10233: "复制应用文件失败，请检查安装卷的剩余空间",
+	10237: "安装前的准备脚本执行失败",
+	10238: "安装后的配置脚本执行失败",
+	10266: "拉取 Docker 镜像或创建容器失败，请检查网络、Docker 镜像加速和剩余空间后重试",
 }
 
 // removeStagedPackage deletes the daemon's unpacked copy of a package.

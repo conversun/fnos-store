@@ -144,6 +144,44 @@ func TestWaitTaskUnrecognisedStatusFails(t *testing.T) {
 	}
 }
 
+// A failed task arrives as an error envelope that still carries the terminal
+// status (measured on fnOS 1.2.1202). It must be reported at once: 30 seconds
+// later the daemon forgets the task and the reason is gone.
+func TestWaitTaskReportsFailureFromErrorEnvelope(t *testing.T) {
+	for _, tt := range []struct {
+		name, response, want string
+	}{
+		{"script output", `{"code":10237,"msg":"","data":{"outputText":"无法创建数据目录\n","progress":0,"status":3,"taskId":""}}`, "安装失败: 无法创建数据目录（app center 错误码 10237）"},
+		{"known code without detail", `{"code":10266,"msg":"","data":{"outputText":"","status":3}}`, "安装失败: 拉取 Docker 镜像或创建容器失败，请检查网络、Docker 镜像加速和剩余空间后重试（app center 错误码 10266）"},
+		{"no detail", `{"code":10236,"msg":"","data":{"outputText":"","status":-1}}`, "安装失败: app center 错误码 10236"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := waitFakeDaemon(t, []string{tt.response, `{"code":0,"data":{"status":5}}`})
+			err := NewLinuxAppCenter().waitTask(context.Background(), "task-1", "安装", nil)
+			if err == nil || err.Error() != tt.want {
+				t.Fatalf("err = %v, want %q", err, tt.want)
+			}
+			if errors.Is(err, ErrTaskOutcomeUnknown) {
+				t.Error("a definite failure must not be reported as an unknown outcome")
+			}
+			if *calls != 1 {
+				t.Errorf("status polled %d times, want 1", *calls)
+			}
+		})
+	}
+}
+
+// An error envelope without a terminal status is only an unreadable poll.
+func TestWaitTaskRidesOutErrorEnvelopeWhileRunning(t *testing.T) {
+	waitFakeDaemon(t, []string{
+		`{"code":10500,"msg":"busy","data":{"status":1}}`,
+		`{"code":0,"data":{"status":2}}`,
+	})
+	if err := NewLinuxAppCenter().waitTask(context.Background(), "task-1", "安装", nil); err != nil {
+		t.Fatalf("waitTask: %v", err)
+	}
+}
+
 // Cancelling the observer (e.g. the user closes the tab) does not cancel the
 // daemon's work, so it cannot be reported as a failure either.
 func TestWaitTaskCancellationIsIndeterminate(t *testing.T) {
